@@ -87,9 +87,9 @@ mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slo
 
 // Weathered stone, its pattern as large as on a boulder of 40 cm or `large`
 // times that. Crustose lichen grows only on old, dry tops, moss in damp
-// hollows. Below `wet`, measured from the scene ground, water darkens the stone
-// through its pores without glazing it like plastic.
-mat pebble color=rgb(.175,.165,.150) damp=0 who=0 large=1 wet=-1000 lichen=.32
+// hollows. Whatever stands in or beside water is darkened and given a water
+// film by the scene's waters.
+mat pebble color=rgb(.175,.165,.150) damp=0 who=0 large=1 lichen=.32
   q = p/large+who+id*170
   tone = sfbm(q*.035+7,4)
   per = .88+.24*hash((who*.13,id*.29))
@@ -104,32 +104,24 @@ mat pebble color=rgb(.175,.165,.150) damp=0 who=0 large=1 wet=-1000 lichen=.32
   pit = smooth(.35,.85,spots(q*1.9+who*.3,3,.7))
   runnel = smooth(.10,.50,sfbm((wp.x*.08,wp.y*.015,wp.z*.08)+who*.1,4))*smooth(.25,.65,1-up)
   base = color*shade*(1+.22*strata+.36*grain)*(.72+.50*facet)*(1-.24*pit)*(1-.28*runnel)
-  // Capillary water wicking rises irregularly several centimetres above the waterline.
-  wl = wp.y-wet+4.0*sfbm(wp*.08,3)+1.4*sfbm(wp*.28,2)
-  soaked = smooth(6.5,-2.0,wl)
-  wick = smooth(15.0,4.5,wl)*(1-soaked)
   // Crustose lichen only where old, dry, and facing the sky.
   colony = smooth(.48,.12,cells(q*.40+.45*sfbm(q*.24,3)))*smooth(.22,.50,sfbm(q*.085+5,4))
-  pale = lichen*colony*smooth(.45,.82,up)*(1-soaked)*(1-.6*wick)*smooth(.45,.05,damp)
+  pale = lichen*colony*smooth(.45,.82,up)*smooth(.45,.05,damp)
   lich_c = mix(rgb(.28,.29,.22),rgb(.36,.33,.21),smooth(-.2,.4,sfbm(q*.4+9,3)))*(.80+.40*sfbm(q*3.0,3))
   c1 = mix(base,lich_c,.65*pale)*(1-.26*min(1,damp))
   // Cushiony matte moss in damp hollows and tops, with a dark moist halo around each patch.
   mcush = smooth(.68,.10,cells(q*.45+.35*sfbm(q*.32,3)))
   mpatch = sfbm(q*.075+9,4)+.30*sfbm(q*.26+3,3)+.15*sfbm(q*1.2,2)
-  green = smooth(.10,.30,.55*up+.85*mpatch+.78*damp-.74+.24*mcush)*min(1,2*damp)*(1-.85*soaked)
+  green = smooth(.10,.30,.55*up+.85*mpatch+.78*damp-.74+.24*mcush)*min(1,2*damp)
   mhalo = smooth(-.02,.24,.55*up+.85*mpatch+.78*damp-.74+.24*mcush)*min(1,2*damp)*(1-green)
   mfuzz = sfbm(q*5.5,3)
   moss_c = mix(rgb(.022,.042,.008),rgb(.098,.125,.024),smooth(.1,.85,mcush*(.65+.5*sfbm(q*.9+2,3))))*(.70+.58*mfuzz)
-  c2 = mix(c1*(1-.28*mhalo),moss_c,green)
-  porous = (.82*soaked+.38*wick)*(1-green)
-  color = c2*(1-porous)/(1-porous*c2)
+  color = mix(c1*(1-.28*mhalo),moss_c,green)
   dry_r = clamp(.74+.18*sfbm(q*1.6,3)-.14*facet+.10*pit,.56,.95)
-  film = smooth(-.05,.45,sfbm(q*.75,3)+.25*sfbm(q*3.0,2))
-  wet_m = clamp(soaked+.28*wick,0,1)
-  rough = mix(mix(dry_r,.14+.18*(1-film),wet_m),.96,green)
-  spec = mix(.28,.50,wet_m)*(1-green)
+  rough = mix(dry_r,.96,green)
+  spec = .28*(1-green)
   sheen = .50*green
-  bump = large*(.82*(facet-.5)+.34*sfbm(q*1.1,4)+.24*sfbm(q*3.6,3)+.12*sfbm(q*11,2)-.38*pit+.18*strata)*(1-.18*soaked)*(1-.75*green)+green*(.18*mcush+.08*mfuzz)+.04*pale*sfbm(q*3,3)
+  bump = large*(.82*(facet-.5)+.34*sfbm(q*1.1,4)+.24*sfbm(q*3.6,3)+.12*sfbm(q*11,2)-.38*pit+.18*strata)*(1-.75*green)+green*(.18*mcush+.08*mfuzz)+.04*pale*sfbm(q*3,3)
 
 // The fractured face of a boulder or crag.
 mat rockface : pebble
@@ -173,41 +165,40 @@ mat _rsandstone : rockface color=rgb(.43,.285,.17) lichen=.15
   color = color*(1+.28*band)
   bump = bump+large*(.16*band+.06*sfbm(q*12,2))
 
-// `rock 30`: about twice that wide, a different one each time. Dry unless `wet`
-// names a waterline height (or the treatment `wet` is added).
-def rock r=20 flat=.7 worn=.45 sunk=.2 mossy=0 wet=-1000 granite=off basalt=off slate=off limestone=off sandstone=off coarse=1
+// `rock 30`: about twice that wide, a different one each time.
+def rock r=20 flat=.7 worn=.45 sunk=.2 mossy=0 granite=off basalt=off slate=off limestone=off sandstone=off coarse=1
   s = floor(0..9999)
   f = flat*if(slate,.58,if(granite,1.06,1))*rnd(.82,1.18)
   w = clamp(worn*if(slate,.55,if(basalt,.65,if(granite,.75,1))),0,1)
   if coarse<2
     if granite
-      boulder r flat f deep rnd(.68,.95) worn w sunk sunk seed s _rgranite who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.68,.95) worn w sunk sunk seed s _rgranite who s damp mossy large r/40
     else if basalt
-      boulder r flat f deep rnd(.68,.95) worn w sunk sunk seed s _rbasalt who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.68,.95) worn w sunk sunk seed s _rbasalt who s damp mossy large r/40
     else if slate
-      boulder r flat f deep rnd(.72,.98) worn w sunk sunk seed s _rslate who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.72,.98) worn w sunk sunk seed s _rslate who s damp mossy large r/40
     else if limestone
-      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seed s _rlimestone who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seed s _rlimestone who s damp mossy large r/40
     else if sandstone
-      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seed s _rsandstone who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seed s _rsandstone who s damp mossy large r/40
     else
-      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seed s rockface who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seed s rockface who s damp mossy large r/40
   else
     if granite
-      boulder r flat f deep rnd(.68,.95) worn w sunk sunk seg max(2,20/coarse) seed s _pgranite who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.68,.95) worn w sunk sunk seg max(2,20/coarse) seed s _pgranite who s damp mossy large r/40
     else if basalt
-      boulder r flat f deep rnd(.68,.95) worn w sunk sunk seg max(2,20/coarse) seed s _pbasalt who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.68,.95) worn w sunk sunk seg max(2,20/coarse) seed s _pbasalt who s damp mossy large r/40
     else if slate
-      boulder r flat f deep rnd(.72,.98) worn w sunk sunk seg max(2,20/coarse) seed s _pslate who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.72,.98) worn w sunk sunk seg max(2,20/coarse) seed s _pslate who s damp mossy large r/40
     else if limestone
-      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seg max(2,20/coarse) seed s _plimestone who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seg max(2,20/coarse) seed s _plimestone who s damp mossy large r/40
     else if sandstone
-      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seg max(2,20/coarse) seed s _psandstone who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seg max(2,20/coarse) seed s _psandstone who s damp mossy large r/40
     else
-      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seg max(2,20/coarse) seed s pebble who s damp mossy large r/40 wet wet
+      boulder r flat f deep rnd(.65,.95) worn w sunk sunk seg max(2,20/coarse) seed s pebble who s damp mossy large r/40
 
 // A handful of small stones, for `sow`. Accepts any custom material or colour.
-def stones r=2 spread=5.5 wet=-1000 granite=off basalt=off slate=off limestone=off sandstone=off crowd=1 coarse=1
+def stones r=2 spread=5.5 granite=off basalt=off slate=off limestone=off sandstone=off crowd=1 coarse=1
   for i 5
     f = rnd(.45,.8)*if(slate,.55,1)
     ang = i*2.399+rnd(-.35,.35)
@@ -215,17 +206,17 @@ def stones r=2 spread=5.5 wet=-1000 granite=off basalt=off slate=off limestone=o
     ox = rad*cos(ang)
     oz = rad*sin(ang)
     if granite
-      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.55,.92) sunk .48 seg max(3,12/coarse) seed 0..9999 _pgranite who i*31 large r/12 wet wet at ox,oz
+      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.55,.92) sunk .48 seg max(3,12/coarse) seed 0..9999 _pgranite who i*31 large r/12 at ox,oz
     else if basalt
-      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.55,.92) sunk .48 seg max(3,12/coarse) seed 0..9999 _pbasalt who i*31 large r/12 wet wet at ox,oz
+      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.55,.92) sunk .48 seg max(3,12/coarse) seed 0..9999 _pbasalt who i*31 large r/12 at ox,oz
     else if slate
-      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.45,.82) sunk .48 seg max(3,12/coarse) seed 0..9999 _pslate who i*31 large r/12 wet wet at ox,oz
+      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.45,.82) sunk .48 seg max(3,12/coarse) seed 0..9999 _pslate who i*31 large r/12 at ox,oz
     else if limestone
-      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.55,.92) sunk .48 seg max(3,12/coarse) seed 0..9999 _plimestone who i*31 large r/12 wet wet at ox,oz
+      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.55,.92) sunk .48 seg max(3,12/coarse) seed 0..9999 _plimestone who i*31 large r/12 at ox,oz
     else if sandstone
-      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.55,.92) sunk .48 seg max(3,12/coarse) seed 0..9999 _psandstone who i*31 large r/12 wet wet at ox,oz
+      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.55,.92) sunk .48 seg max(3,12/coarse) seed 0..9999 _psandstone who i*31 large r/12 at ox,oz
     else
-      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.6,.95) sunk .48 seg max(3,12/coarse) seed 0..9999 pebble who i*31 large r/12 wet wet at ox,oz
+      boulder r*crowd*rnd(.38,1.12) flat f deep rnd(.6,.95) worn rnd(.6,.95) sunk .48 seg max(3,12/coarse) seed 0..9999 pebble who i*31 large r/12 at ox,oz
 
 // Sand blown into ripples, with gentle broad swells and crisp single-phase
 // wind ripples in filtered bump (never aliasing flat or lifting stones off sand).
@@ -413,28 +404,20 @@ mod basin wide=60000 deep=500
   washed = smooth(-600,-300,shore)*(2.2*sfbm(g*.05,4)+.7*sfbm(g*.4,3))
   displace = if(shore<0,bank,min(bank,60)+displace*smooth(0,6000,shore))+washed
   beach = smooth(-2,-9,p.y+7*sfbm(g*.013,4)+3*sfbm(g*.12,3))
-  wet = smooth(-16,-22,p.y+5*sfbm(g*.03,3))
   grit = .55*cellid(g*.42)+.45*cellid(g*.9+3)
   mud = smooth(-.12,.12,sfbm(g*.008+4,4))
-  color = mix(color,mix(rgb(.20,.18,.15)*(.35+1.1*grit),rgb(.105,.085,.060)*(1+.4*sfbm(g*.2,4)),mud),beach)*(1-.6*wet)
-  rough = mix(rough,mix(.8,.35,mud),wet)
+  color = mix(color,mix(rgb(.20,.18,.15)*(.35+1.1*grit),rgb(.105,.085,.060)*(1+.4*sfbm(g*.2,4)),mud),beach)
   bump = mix(bump,mix(1.1*grit,.5*sfbm(g*.15,5),mud),beach)
 
-// Sand that slopes into the sea ahead of the origin, 60 cm below it, dark and
-// glistening where the waves have run up.
+// Sand that slopes into the sea ahead of the origin, 60 cm below it.
 mod beach slope=.06
   g = (p.x,0,p.z)
   shore = p.z+1000+1500*(sfbm((p.x*.00012+.7,0,p.z*.00004),3)-sfbm((.7,0,0),3))
   run = p.y-14*sfbm(g*.0025,3)
-  wet = smooth(4,-18,run)
   displace = max(-600,min(shore*slope,130)+displace*smooth(900,1300,shore)+6*sfbm(g*.0025,3)+2.5*sfbm(g*.016,3))
-  // Porous wet-sand darkening along the swash zone and dark wrack/tide line.
-  porous = .62*wet
+  // Dark wrack/tide line left by the waves; shore wetness comes from the sea.
   wrack = smooth(3.2,0,abs(run-2))*smooth(.05,.35,sfbm(g*.05,4))
-  color = color*(1-porous)/(1-porous*color)*(1-.45*wrack)
-  rough = mix(rough,.14,.85*smooth(-4,-24,run))
-  spec = mix(spec,.48,wet)
-  bump = bump*(1-.78*wet)
+  color = color*(1-.45*wrack)
 
 // A coast that breaks off ahead of the origin, in rolling downs, irregular bays
 // and headlands, crisp bedded chalk/limestone cliffs, a wave-cut boulder platform,
@@ -532,9 +515,7 @@ mod gully wide=260 deep=16
   displace = if(bank<0,-deep*smooth(0,70,-bank)*(1+.5*sfbm((p.x,0,p.z)*.02,3)),min(bank*.4,34)+displace*smooth(0,2500,bank))
   g = (p.x,0,p.z)
   beach = smooth(-2,-16,p.y+16*sfbm(g*.02,4))
-  wet = smooth(-11,-18,p.y+4*sfbm(g*.05,2))
-  color = mix(color,rgb(.17,.15,.125)*(.75+.7*sfbm(g*.3,4)),beach)*(1-.55*wet)
-  rough = mix(rough,.3,.7*wet)
+  color = mix(color,rgb(.17,.15,.125)*(.75+.7*sfbm(g*.3,4)),beach)
 
 // Running water: waves that stand still where the bed makes them, others that
 // are carried along, and quiet pools between.
@@ -1033,9 +1014,9 @@ def ground high=16 lush=off dewy=off woods=off|240m sand=off snow=off grass=off 
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) basin
     sea fetch .6 swell .012 breeze .7 at 0,-25,0
     // Along the water stones lie in drifts, and reeds stand in dense clumps.
-    sow stones r 2.4 wet -22.5 every 13 sway 0 to 120m where smooth(-1,-12,p.y+16*sfbm((p.x,0,p.z)*.012,3))*smooth(-60,-35,p.y)
-    sow rock 9 wet -22.5 every 42 vary .75 sway 0 to 150m where smooth(0,-14,p.y+22*sfbm((p.x+900,0,p.z)*.009,3))*smooth(-60,-40,p.y)
-    sow rock 27 wet -22.5 every 210 vary .7 sway 0 to 250m where smooth(-4,-16,p.y+14*sfbm((p.x-900,0,p.z)*.004,3))*smooth(-60,-40,p.y)
+    sow stones r 2.4 every 13 sway 0 to 120m where smooth(-1,-12,p.y+16*sfbm((p.x,0,p.z)*.012,3))*smooth(-60,-35,p.y)
+    sow rock 9 every 42 vary .75 sway 0 to 150m where smooth(0,-14,p.y+22*sfbm((p.x+900,0,p.z)*.009,3))*smooth(-60,-40,p.y)
+    sow rock 27 every 210 vary .7 sway 0 to 250m where smooth(-4,-16,p.y+14*sfbm((p.x-900,0,p.z)*.004,3))*smooth(-60,-40,p.y)
     sow _bough driftwood every 260 sway 0 to 200m where .8*smooth(-24,-20,p.y)*smooth(-6,-13,p.y)
     sow reed every 9 to 200m where smooth(-62,-50,p.y)*smooth(-23,-27,p.y)*smooth(.10,.20,sfbm((p.x+2000,0,p.z)*.0022,4))
     // Willows and birches line the far shores, where it is wet. Behind them
@@ -1051,21 +1032,21 @@ def ground high=16 lush=off dewy=off woods=off|240m sand=off snow=off grass=off 
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) cliffs
     sea color rgb(.012,.048,.052) fetch 120 swell 1.1 breeze 6.2 at 0,-6000,0
     // Chaotic fallen angular chalk/limestone boulders and rubble across the wave-cut foreshore.
-    sow rock 145 limestone flat .60 worn .08 sunk .42 wet -5450 every 290 vary .85 sway 0 to 280m where smooth(-5680,-5920,p.y)*smooth(-6025,-5945,p.y)
-    sow rock 62 limestone flat .58 worn .14 sunk .38 wet -5450 every 135 vary .82 sway 0 to 220m where smooth(-5700,-5930,p.y)*smooth(-6025,-5955,p.y)
-    sow stones r 12 limestone wet -5450 every 55 sway 0 to 150m where smooth(-5740,-5940,p.y)*smooth(-6020,-5965,p.y)
+    sow rock 145 limestone flat .60 worn .08 sunk .42 every 290 vary .85 sway 0 to 280m where smooth(-5680,-5920,p.y)*smooth(-6025,-5945,p.y)
+    sow rock 62 limestone flat .58 worn .14 sunk .38 every 135 vary .82 sway 0 to 220m where smooth(-5700,-5930,p.y)*smooth(-6025,-5955,p.y)
+    sow stones r 12 limestone every 55 sway 0 to 150m where smooth(-5740,-5940,p.y)*smooth(-6020,-5965,p.y)
   else if brook
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) gully
     sea seawater color rgb(.013,.012,.006) flowing fetch .05 swell 0 breeze 1 at 0,-20,0
-    sow rock 30 mossy .6 wet -14 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
-    sow stones r 3 wet -14 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
+    sow rock 30 mossy .6 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
+    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
   else if waterfall
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) gully ledge
     sea seawater color rgb(.013,.012,.006) flowing churned fetch .05 swell 0 breeze 1 at 0,-20,0
     _cascade at 0,0,0 turn -30
-    sow rock 45 mossy .8 wet -10 every 120 vary .7 sway 0 to 60m where .8*smooth(-30,40,p.y)*smooth(420,300,p.y)
-    sow rock 30 mossy .7 wet -14 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
-    sow stones r 3 wet -14 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
+    sow rock 45 mossy .8 every 120 vary .7 sway 0 to 60m where .8*smooth(-30,40,p.y)*smooth(420,300,p.y)
+    sow rock 30 mossy .7 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
+    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
   else if sand
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) rippled
   else if snow

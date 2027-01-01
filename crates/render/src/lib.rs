@@ -43,6 +43,7 @@ pub mod sky;
 pub mod sparks;
 mod strays;
 pub mod spots;
+mod wet;
 pub mod sunshine;
 pub mod table;
 pub mod trail;

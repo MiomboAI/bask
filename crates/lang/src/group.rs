@@ -8,7 +8,7 @@ use crate::vista::Vista;
 use em_base::simd::Ix8;
 use em_base::{hash, par, v3, Aabb, Fx8, Xf, Xf8, LANES, V3, V3x8};
 use em_geo::{Few, Hit, PlainWorld, Ray, Rays, Shape};
-use em_scene::{Cue, Item, Light, LightShape, Scene, Volume};
+use em_scene::{Cue, Item, Light, LightShape, Scene, Slot, Volume, Water};
 use std::array::from_fn;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -36,6 +36,7 @@ pub struct Group {
     pub pieces: Vec<Piece>,
     pub lights: Vec<Light>,
     pub volumes: Vec<Volume>,
+    pub waters: Vec<Water>,
     pub sounds: Vec<Cue>,
     /// What is yet to be simulated.
     pub sims: Vec<Order>,
@@ -118,6 +119,7 @@ impl Group {
         }));
         self.lights.extend(o.lights.iter().cloned());
         self.volumes.extend(o.volumes.iter().cloned());
+        self.waters.extend(o.waters.iter().map(|w| Water { id: hash::combine64(id, w.id), ..w.clone() }));
         self.sounds.extend(o.sounds.iter().map(|c| Cue { id: hash::combine64(id, c.id), ..c.clone() }));
         self.sims.extend(o.sims.iter().map(|s| Order { id: hash::combine64(id, s.id), ..s.clone() }));
         self.vistas.extend(o.vistas.iter().map(|v| Vista { id: hash::combine64(id, v.id), ..v.clone() }));
@@ -165,6 +167,19 @@ impl Group {
             // A larger one looks the same, only larger.
             (v.scatter, v.absorb, v.emit) = (v.scatter / k, v.absorb / k, v.emit / k);
         }
+        for w in &mut self.waters {
+            let p = m.point(v3(0.0, w.level, 0.0));
+            w.level = p.y;
+            if let Some([x0, z0, x1, z1]) = w.span {
+                let a = m.point(v3(x0, 0.0, z0));
+                let b = m.point(v3(x1, 0.0, z1));
+                w.span = Some([a.x.min(b.x), a.z.min(b.z), a.x.max(b.x), a.z.max(b.z)]);
+            }
+            if w.horizon[3] > 0.0 {
+                let e = m.point(v3(w.horizon[0], 0.0, w.horizon[1]));
+                (w.horizon[0], w.horizon[1]) = (e.x, e.z);
+            }
+        }
         for c in &mut self.sounds {
             c.at = c.at.map(|p| m.point(p));
         }
@@ -188,13 +203,14 @@ impl Group {
 
     /// Is there nothing in it but what has a shape of its own that stays?
     pub fn is_solid(&self) -> bool {
-        self.lights.is_empty() && self.volumes.is_empty() && self.sims.is_empty() && self.vistas.is_empty()
+        self.lights.is_empty() && self.volumes.is_empty() && self.waters.is_empty() && self.sims.is_empty() && self.vistas.is_empty()
     }
 
     pub fn is_empty(&self) -> bool {
         self.pieces.is_empty()
             && self.lights.is_empty()
             && self.volumes.is_empty()
+            && self.waters.is_empty()
             && self.sounds.is_empty()
             && self.sims.is_empty()
             && self.vistas.is_empty()
@@ -229,6 +245,30 @@ impl Group {
 
     /// Hand the contents to the renderer.
     pub fn into_scene(self, base: Scene) -> Scene {
+        let mut waters = self.waters;
+        // Bounded horizontal water surfaces (pools, garden ponds) register as
+        // waters automatically so their walls and stones get a wet rim too.
+        for p in &self.pieces {
+            if waters.iter().any(|w| w.id == p.id) {
+                continue;
+            }
+            let is_water = p.mats.iter().any(|m| m.mat.drives(Slot::Clear) && (m.mat.ior - 1.333).abs() < 0.03);
+            if !is_water {
+                continue;
+            }
+            let b = p.shape.bounds().transformed(&p.xf);
+            let s = b.size();
+            if s.x >= 100.0 && s.z >= 100.0 && s.y < 30.0 {
+                waters.push(Water {
+                    level: b.center().y,
+                    span: Some([b.lo.x, b.lo.z, b.hi.x, b.hi.z]),
+                    reach: 2.5,
+                    damp: 3.5,
+                    horizon: [0.0; 4],
+                    id: p.id,
+                });
+            }
+        }
         let item = |p: Piece| Item {
             shape: p.shape,
             xf: [p.xf; 2],
@@ -238,7 +278,7 @@ impl Group {
             no_shadow: p.no_shadow,
             off_camera: p.off_camera,
         };
-        Scene { items: self.pieces.into_iter().map(item).collect(), lights: self.lights, volumes: self.volumes, ..base }
+        Scene { items: self.pieces.into_iter().map(item).collect(), lights: self.lights, volumes: self.volumes, waters, ..base }
     }
 }
 

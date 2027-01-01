@@ -45,4 +45,9 @@ impl Horizon {
     pub fn key(&self) -> u64 {
         self.high.to_bits() as u64
     }
+
+    /// Parameters `[eye_x, eye_z, high, far]` for reconstructing `rise` on a `Water`.
+    pub(crate) fn params(&self) -> [f32; 4] {
+        [self.eye.x, self.eye.z, self.high, self.far]
+    }
 }

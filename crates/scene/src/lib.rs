@@ -14,6 +14,7 @@ pub mod material;
 pub mod sound;
 pub mod thing;
 pub mod title;
+pub mod water;
 
 pub use camera::{Camera, Look, Response};
 pub use cloud::{Density, Volume};
@@ -24,6 +25,7 @@ pub use material::{Material, Medium, Slot, SLOTS};
 pub use sound::Cue;
 pub use thing::Thing;
 pub use title::{Free, Title};
+pub use water::Water;
 
 use em_base::Xf;
 use em_field::Input;
@@ -57,6 +59,7 @@ pub struct Scene {
     pub env: Env,
     pub haze: Option<Haze>,
     pub volumes: Vec<Volume>,
+    pub waters: Vec<Water>,
     pub camera: Camera,
     pub look: Look,
     /// Seconds since the shot began, at mid-shutter.
@@ -78,6 +81,7 @@ impl Scene {
             && quiet(later)
             && self.items.len() == later.items.len()
             && self.items.iter().zip(&later.items).all(alike)
+            && self.waters == later.waters
             && self.camera.all_but(&later.camera)
             && self.is_lit_as(later)
     }
@@ -96,7 +100,7 @@ impl Scene {
             Some(Stir::Smoke)
         } else if !self.camera.all_but(&later.camera) {
             Some(Stir::Camera)
-        } else if self.items.iter().chain(&later.items).any(Item::changes) || changed(&self.items, &later.items) {
+        } else if self.items.iter().chain(&later.items).any(Item::changes) || changed(&self.items, &later.items) || self.waters != later.waters {
             Some(Stir::Things)
         } else if self.lights != later.lights || !env(&self.env, &later.env) || self.haze.zip(later.haze).is_none_or(|(a, b)| !haze(a, b)) && self.haze != later.haze {
             Some(Stir::Light)

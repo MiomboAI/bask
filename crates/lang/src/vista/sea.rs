@@ -19,6 +19,7 @@ use em_base::{v3, Xf, V3};
 use em_geo::terrain::{terrain, Edge};
 use em_geo::waves::{Waves, Weather};
 use em_geo::{Mesh, Shape};
+use em_scene::Water;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -70,6 +71,10 @@ pub struct Swell {
     tall: f32,
     /// How far each lies above the level of the water, towards the horizon.
     rise: Vec<f32>,
+    /// Wet splash reach and fading damp band above still level, cm, and horizon rise params.
+    reach: f32,
+    damp: f32,
+    horizon: [f32; 4],
 }
 
 /// Where waves `tall` cm high break: in water less deep than they are high,
@@ -287,11 +292,22 @@ impl Builder<'_> {
         } else {
             (net, spacing, rise, vec![])
         };
-        Ok(Swell { surf, tall, rise, waves, mat, spacing, net: Arc::new(Shape::new(net).roughly(self.cache.grain.leeway > 0.0)) })
+        let flowing = s.skin.mods.iter().any(|(n, _)| n == "flowing");
+        let churned = s.skin.mods.iter().any(|(n, _)| n == "churned");
+        let (reach, damp) = if churned {
+            (16.0, 18.0)
+        } else if flowing {
+            (10.0, 11.0)
+        } else {
+            let runup = (3.5 + 0.65 * tall).min(120.0);
+            (runup, 4.5 + 0.45 * runup)
+        };
+        let horizon = soil.end.params();
+        Ok(Swell { surf, tall, rise, reach, damp, horizon, waves, mat, spacing, net: Arc::new(Shape::new(net).roughly(self.cache.grain.leeway > 0.0)) })
     }
 
-    /// The water while the shutter is open.
-    pub(super) fn raise_sea(&mut self, s: &Sea, v: &Vista, soil: &Soil, now: &Conditions) -> Result<Option<Piece>> {
+    /// The water while the shutter is open, and its shore-wetting record.
+    pub(super) fn raise_sea(&mut self, s: &Sea, v: &Vista, soil: &Soil, now: &Conditions) -> Result<Option<(Piece, Water)>> {
         let Some(exposure) = now.exposure else { return Ok(None) };
         let swell = match self.cache.seas.get(&v.id) {
             Some(k) => k.clone(),
@@ -314,7 +330,7 @@ impl Builder<'_> {
         }
         water.p.iter_mut().zip(&swell.rise).for_each(|(p, rise)| p.y += rise);
         let mesh = Mesh { p: water.p, n: water.n, motion: water.motion, uv: water.skin, tri: net.tri.clone(), ..Mesh::default() };
-        Ok(Some(Piece {
+        let piece = Piece {
             shape: Arc::new(swell.net.moved(mesh)),
             xf: Xf::translate(v.at),
             mats: vec![swell.mat.clone()].into(),
@@ -323,7 +339,16 @@ impl Builder<'_> {
             no_shadow: false,
             off_camera: false,
             slight: false,
-        }))
+        };
+        let shore = Water {
+            level: v.at.y,
+            span: None,
+            reach: swell.reach,
+            damp: swell.damp,
+            horizon: swell.horizon,
+            id: v.id,
+        };
+        Ok(Some((piece, shore)))
     }
 }
 

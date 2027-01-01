@@ -9,7 +9,7 @@ def houselight
 
 // Open water and, 5 km off, a low coast with trees and a village.
 def coast
-  land 2500*smooth(0,60000,-132000-p.x+30000*sfbm((p.x,0,p.z)*.00002,4))*smooth(75000,40000,abs(p.z+530000)+30000*sfbm((p.x,0,p.z)*.00003+3,3))*(1+.7*sfbm((p.x,0,p.z)*.00006,4)) rockface wet 60 at 0,-700,0
+  land 2500*smooth(0,60000,-132000-p.x+30000*sfbm((p.x,0,p.z)*.00002,4))*smooth(75000,40000,abs(p.z+530000)+30000*sfbm((p.x,0,p.z)*.00003+3,3))*(1+.7*sfbm((p.x,0,p.z)*.00006,4)) rockface at 0,-700,0
   sea
   sow _crown high 500..1300 turning 0 every 1700 vary .6 sway 0 to 9000m where smooth(60,460,p.y)*smooth(-.05,.12,sfbm((p.x,0,p.z)*.00007+5,3))*step(100000,len(p.x,p.z))
   for i 9

@@ -165,6 +165,9 @@ pub(crate) fn look_up(matter: &Matter, machine: &mut Machine, m: &Material, face
             slots[m.slots[k] as usize][g] = v.clamp(least, most);
         },
     );
+    if !matter.waters.is_empty() && !m.drives(Slot::Clear) && !m.emits() {
+        crate::wet::apply(matter, m, faces, &mut slots);
+    }
     if m.drives(Slot::ReliefX) {
         for (g, f) in faces.iter_mut().enumerate() {
             let grad = V3x8::new(slots[Slot::ReliefX as usize][g], slots[Slot::ReliefY as usize][g], slots[Slot::ReliefZ as usize][g]);

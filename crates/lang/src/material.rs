@@ -1007,10 +1007,11 @@ mod tests {
 
     #[test]
     fn a_word_with_a_number_is_a_setting_before_it_is_a_treatment() {
-        // Treated with `wet` it has a coat of water. `wet 30` is how far up
-        // waves reach, for those that know it.
+        // Treated with `wet` it has a coat of water. `wet 30` is a setting
+        // when the material defines a `wet` parameter.
         let coated = |src: &str| scene(src).items.iter().any(|i| i.materials[0].drives(Slot::Coat));
-        assert!(coated("boulder 20 rockface wet") && !coated("boulder 20 rockface wet 30"));
+        let decl = "mat tide color=#888 wet=-1000\n  color = color*(1-.5*smooth(2,0,wp.y-wet))\n";
+        assert!(coated(&format!("{decl}boulder 20 tide wet")) && !coated(&format!("{decl}boulder 20 tide wet 30")));
         assert!(coated("boulder 20 clay wet 1"));
         // Rocks are dry by default, accept named stone varieties, and stones
         // honour custom materials and colours.

@@ -331,7 +331,12 @@ impl Builder<'_> {
             }
             let mut raise = |b: &mut Self| match &v.wish {
                 Wish::Land(l) => b.raise_land(l, v, &soil.end, now.view, &[], wind).map(|p| g.pieces.push(p)),
-                Wish::Sea(s) => b.raise_sea(s, v, &soil, now).map(|p| g.pieces.extend(p)),
+                Wish::Sea(s) => b.raise_sea(s, v, &soil, now).map(|out| {
+                    if let Some((p, w)) = out {
+                        g.pieces.push(p);
+                        g.waters.push(w);
+                    }
+                }),
                 Wish::Sown(s) => b.in_full(|b| b.raise_sown(s, v, &soil, now, g, &mut feet)),
                 Wish::Falling(f) => b.in_full(|b| b.raise_falling(f, v, &soil, now, g)),
             };

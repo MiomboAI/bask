@@ -7,7 +7,7 @@ use em_base::hash::{mix32, unit};
 use em_base::{Fx8, Mx8, LANES, V3};
 use em_field::Machine;
 use em_geo::{Hit, Lines, Packet, Placed, Ray, Rays, World};
-use em_scene::{Item, Material, Slot};
+use em_scene::{Item, Material, Slot, Water};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,6 +29,9 @@ pub struct Matter {
     unseen: Vec<bool>,
     /// Those that light goes through as if they were not there.
     clear: Vec<bool>,
+    /// Bodies of water that wet whatever stands in or beside them, and each one's item index.
+    pub waters: Vec<Water>,
+    pub water_items: Vec<u32>,
 }
 
 /// What a line of sight heads for.
@@ -102,17 +105,17 @@ impl Between {
 impl Matter {
     /// The same if light goes through clear things as if they were not there, for
     /// those who do not follow where it goes.
-    pub fn plain<'a>(items: impl Iterator<Item = &'a Item>, time: f32) -> Matter {
-        Matter::of(items, time, |_| false, |i| i.materials.iter().all(|m| m.drives(Slot::Clear)))
+    pub fn plain<'a>(items: impl Iterator<Item = &'a Item>, time: f32, waters: &[Water]) -> Matter {
+        Matter::of(items, time, waters, |_| false, |i| i.materials.iter().all(|m| m.drives(Slot::Clear)))
     }
 
     /// Rays pass by the items that are `apart`, unless they look for them.
-    pub fn new<'a>(items: impl Iterator<Item = &'a Item>, time: f32, apart: impl Fn(usize) -> bool) -> Matter {
-        Matter::of(items, time, apart, |_| false)
+    pub fn new<'a>(items: impl Iterator<Item = &'a Item>, time: f32, waters: &[Water], apart: impl Fn(usize) -> bool) -> Matter {
+        Matter::of(items, time, waters, apart, |_| false)
     }
 
     /// Those that are `clear` throw no shadow.
-    fn of<'a>(items: impl Iterator<Item = &'a Item>, time: f32, apart: impl Fn(usize) -> bool, clear: impl Fn(&Item) -> bool) -> Matter {
+    fn of<'a>(items: impl Iterator<Item = &'a Item>, time: f32, waters: &[Water], apart: impl Fn(usize) -> bool, clear: impl Fn(&Item) -> bool) -> Matter {
         let items: Vec<&Item> = items.collect();
         let mut seen: HashMap<*const Material, u32> = HashMap::new();
         let (mut materials, mut item_slots, mut slots) = (vec![], vec![], vec![]);
@@ -128,6 +131,7 @@ impl Matter {
         let placed = |i: &Item| Placed::new(i.shape.clone(), i.xf[0], i.xf[1]);
         let is_veil = |i: &Item| i.materials.iter().any(|m| m.lets_light_by());
         let veils = (0..items.len()).filter(|&i| is_veil(items[i]) && !items[i].no_shadow);
+        let water_items = waters.iter().map(|w| items.iter().position(|i| i.id == w.id).map_or(u32::MAX, |k| k as u32)).collect();
         Matter {
             veils: Veils::new(veils.map(|i| (i as u32, placed(items[i])))),
             world: World::new(
@@ -142,6 +146,8 @@ impl Matter {
             time,
             unseen: items.iter().map(|i| i.off_camera).collect(),
             clear: items.iter().map(|i| clear(i)).collect(),
+            waters: waters.to_vec(),
+            water_items,
         }
     }
 
