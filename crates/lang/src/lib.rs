@@ -38,6 +38,7 @@ pub mod material;
 mod meant;
 mod mend;
 pub mod motion;
+pub mod must;
 pub mod names;
 pub mod outlines;
 mod pieces;

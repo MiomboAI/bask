@@ -120,3 +120,38 @@ fn a_server_answers_until_its_input_ends() {
     assert_eq!(std::fs::read_to_string(dir.join("new.em")).unwrap(), "mug red on table\nshot 1s");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn must_rules_check_exit_code_and_leave_picture_unchanged() {
+    let dir = films("must");
+    let base = "table walnut\n  mug red at -10,0\n  vase blue at 10,0\nshot 1s 50mm f8 on mug still\n";
+    let kept = format!("{base}must mug on table\nmust gap mug vase > 2cm\nmust see mug > 20%\n");
+    let broken = format!("{base}must mug on table\nmust gap mug vase > 50cm\n");
+    std::fs::write(dir.join("base.em"), base).unwrap();
+    std::fs::write(dir.join("kept.em"), &kept).unwrap();
+    std::fs::write(dir.join("broken.em"), &broken).unwrap();
+
+    // Kept rules exit 0 and cost one word ("kept").
+    let out = run(&dir, "check kept.em");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("\n  kept\nok\n"), "{text}");
+
+    // Broken rule reports what is the case instead and exits 3.
+    let out = run(&dir, "check broken.em");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(3), "{text}");
+    assert!(text.contains("! must gap mug vase > 50 cm: gap is ") && text.contains("\n  1/2\n1 problem\n"), "{text}");
+
+    // --json keys stay documented and exit 3 on broken rules.
+    let out = run(&dir, "check broken.em --json");
+    let json = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(3), "{json}");
+    assert!(json.starts_with(r#"{"end":"found""#) && json.contains(r#""kept":1"#), "{json}");
+
+    // Rendered picture is byte-identical with and without `must` rules.
+    assert_eq!(run(&dir, "look base.em --quick --size 160x90 -o base.png").status.code(), Some(0));
+    assert_eq!(run(&dir, "look kept.em --quick --size 160x90 -o kept.png").status.code(), Some(0));
+    assert_eq!(std::fs::read(dir.join("base.png")).unwrap(), std::fs::read(dir.join("kept.png")).unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+}

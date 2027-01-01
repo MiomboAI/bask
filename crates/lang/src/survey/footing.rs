@@ -117,13 +117,13 @@ fn astray(l: &Listed, things: &[Listed], grounds: &[Ground], asked: &impl Fn(&st
 }
 
 /// Is one over some of the other, seen from above?
-fn above(a: &Aabb, b: &Aabb) -> bool {
+pub(crate) fn above(a: &Aabb, b: &Aabb) -> bool {
     a.lo.x < b.hi.x && b.lo.x < a.hi.x && a.lo.z < b.hi.z && b.lo.z < a.hi.z
 }
 
 /// How far a thing has to go up to stand on what faces up below its own top:
 /// the floor of a room rather than its roof.
-fn lift(own: &Solid, ground: &Solid, floor: f32) -> Option<f32> {
+pub(crate) fn lift(own: &Solid, ground: &Solid, floor: f32) -> Option<f32> {
     let top = own.bounds.hi.y + 0.01;
     let surface = |f: &V3| {
         let mut o = v3(f.x, top, f.z);
@@ -142,7 +142,7 @@ fn lift(own: &Solid, ground: &Solid, floor: f32) -> Option<f32> {
 /// Do two things touch or run through each other? Lines are drawn along all
 /// three axes through where both are: on one of them a surface of the one has
 /// a surface of the other next to it.
-fn touch(a: &Solid, b: &Solid, near: f32) -> bool {
+pub(crate) fn touch(a: &Solid, b: &Solid, near: f32) -> bool {
     let both = Aabb::new(a.bounds.lo.max(b.bounds.lo) - V3::splat(near), a.bounds.hi.min(b.bounds.hi) + V3::splat(near));
     let size = both.size();
     if size.x.min(size.y).min(size.z) < 0.0 {

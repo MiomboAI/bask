@@ -51,6 +51,7 @@ pub fn check(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let mut floor = HashSet::new();
     // What none of the shots so far has shown.
     let mut never: Option<Vec<String>> = None;
+    let (mut rules_kept, mut rules_broken) = (0usize, 0usize);
     for &s in &shots {
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
         let when = format!("shot {}, {}-{} s", s + 1, short(film.before(s)), short(film.before(s + 1)));
@@ -100,6 +101,13 @@ pub fn check(args: &Args, answer: &Answer) -> Result<End, Wrong> {
         for c in complaints(&v).into_iter().filter(|c| said.insert(c.clone())) {
             problem(Some(s), &c);
         }
+        rules_kept += v.rules_kept;
+        for broken in v.rules_broken {
+            rules_broken += 1;
+            if said.insert(broken.clone()) {
+                problem(Some(s), &broken);
+            }
+        }
         let lost: Vec<String> = v.missed.iter().filter(|m| !m.own).map(|m| m.name.clone()).collect();
         never = Some(match never {
             None => lost,
@@ -121,6 +129,10 @@ pub fn check(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     if let Some(names) = never.filter(|n| !n.is_empty() && shots.len() == film.shots.len()) {
         said.insert(String::new());
         problem(None, &format!("in none of the shots: {}", few(&names)));
+    }
+    if rules_kept > 0 {
+        answer.fact("kept", rules_kept);
+        answer.line(if rules_broken == 0 { "  kept".into() } else { format!("  {rules_kept}/{}", rules_kept + rules_broken) });
     }
     answer.line(verdict(said.len()));
     Ok(if said.is_empty() { End::Good } else { End::Found })

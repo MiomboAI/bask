@@ -161,7 +161,7 @@ impl Vessel {
     }
 
     /// Liquid it holds when full.
-    fn whole(&self) -> f32 {
+    pub fn whole(&self) -> f32 {
         self.holds[ROWS]
     }
 

@@ -306,6 +306,7 @@ impl Rewriter<'_> {
     fn brings(&self, s: &Stmt) -> HashSet<String> {
         let block = |b: &[Stmt]| b.iter().flat_map(|s| self.brings(s)).collect::<HashSet<_>>();
         match &s.kind {
+            StmtKind::Cmd(c) if c.head == "must" => HashSet::new(),
             StmtKind::Cmd(c) => {
                 let thing = self.remarks(c, s.span, &HashSet::new()).is_none().then(|| c.head.clone());
                 block(&c.body).into_iter().chain(thing).chain(c.bind.clone()).collect()
@@ -346,6 +347,10 @@ impl Rewriter<'_> {
 
     fn statement(&self, mut s: Stmt, known: &HashSet<String>, top: bool, out: &mut Vec<Stmt>) {
         let span = s.span;
+        if matches!(&s.kind, StmtKind::Cmd(c) if c.head == "must") {
+            out.push(s);
+            return;
+        }
         s.kind = match s.kind {
             StmtKind::Cmd(c) => match self.remarks(&c, span, known) {
                 Some(args) => StmtKind::Cmd(Cmd { head: LOOK_LINE.into(), args, ..c }),
@@ -384,9 +389,9 @@ impl Rewriter<'_> {
                 let mut inner = known.clone();
                 inner.extend([c.head.clone()].into_iter().chain(c.bind.clone()));
                 let all = self.each(std::mem::take(&mut c.body), &inner, false);
-                // Camera and light speak about the picture wherever they are
-                // written.
-                let of_the_picture = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(k) if STAGE.contains(&k.head.as_str()) && !STAGE.contains(&c.head.as_str()));
+                // Camera, light and `must` rules speak about the picture or shot
+                // wherever they are written.
+                let of_the_picture = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(k) if (STAGE.contains(&k.head.as_str()) || k.head == "must") && !STAGE.contains(&c.head.as_str()));
                 let (lifted, body): (Vec<_>, Vec<_>) = all.into_iter().partition(of_the_picture);
                 out.extend(lifted);
                 c.body = self.arrange(body, &mut inner);
@@ -615,6 +620,7 @@ fn reads(s: &Stmt) -> Vec<String> {
     let block = |b: &[Stmt]| b.iter().flat_map(reads).collect::<Vec<_>>();
     match &s.kind {
         StmtKind::Let(_, e) => names(e),
+        StmtKind::Cmd(c) if c.head == "must" => vec![],
         StmtKind::Cmd(c) => c.args.iter().flat_map(|a| names(&a.e)).chain(block(&c.body)).collect(),
         StmtKind::For(_, e, b) => [names(e), block(b)].concat(),
         StmtKind::If(e, a, b) => [names(e), block(a), block(b)].concat(),
@@ -635,7 +641,7 @@ fn names(e: &Expr) -> Vec<String> {
 /// Objects a statement is placed in relation to.
 fn leans_on(s: &Stmt) -> Vec<String> {
     let StmtKind::Cmd(c) = &s.kind else { return vec![] };
-    if STAGE.contains(&c.head.as_str()) {
+    if STAGE.contains(&c.head.as_str()) || c.head == "must" {
         return vec![];
     }
     let word = |a: &Arg| match &a.e {

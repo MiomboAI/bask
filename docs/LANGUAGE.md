@@ -16,13 +16,12 @@ shot 3s 35mm on plate wide high left orbit 20
   sun 18:10                   // only in this shot
 ```
 
-**Units** cm unless marked (`mm m km inch foot`). y is up, x to the right, z towards the
-camera. A film is as long as its shots; `t` is seconds from the start of the shot.
+**Units** cm unless marked (`mm m km inch foot g kg ml l`). y up, x right, z towards
+camera; `t` is seconds into the shot.
 **Things** `name [value..] [material] [colour] [key value..] [where]`, in any
-order. `cup = mug blue` names one. A colour is a word or `#a33`. Any material
-fits any thing (`mug glass`), with settings (`oak color #a97 rough .3`) and
-treatments (`steel worn dusty .4`). `em words` lists all there are, `em words mug
-oak` tells what these are and take.
+order. `cup = mug blue` names one. A colour is a word or `#a33`. Any material fits any
+thing (`mug glass`), with settings (`oak color #a97 rough .3`) and treatments (`steel worn
+dusty .4`). `em words` lists all; `em words mug oak` explains.
 **Where** `on in under above left right front behind beside X`, `gap 2`; `at x,z`
 from the middle of what it stands on, `at x,y,z` with y above that; `turn 30`
 (clockwise from above) `tilt 5 scale 1.2 tall 20`. The rest find a free spot.
@@ -30,8 +29,8 @@ from the middle of what it stands on, `at x,y,z` with y above that; `turn 30`
 12`, before a thing or a block; `bunch 9 tulip` in a vase.
 **Life** `drop 12 berry over 2 from 20` falls into place, `pour honey on
 pancakes`, `pour coffee in mug after 1 for 3`, `steam on mug`, `smoke on candle`,
-`drape linen on table`. Any value may use `t`, `ease(1,3)` (0 to 1 between those
-times), `key(0,0, 2,30)` (time,value pairs); `2..5` is a random value.
+`drape linen on table`. Values may use `t`, `ease(1,3)` (0 to 1), `key(0,0, 2,30)`, `2..5`
+(random).
 **Place** one word, furnished and lit: `room` (by the window; the default),
 `den` (at dusk; the default with a `light` of your own), `livingroom kitchen study bathroom attic cafe workshop garden`,
 `bar street` at night, `studio`, `void`. Small things stand on its table unless
@@ -46,21 +45,21 @@ burns by itself (`candle red`).
 `fill 70%` of the height; `top high low` or `up 25`; `left right back` or `around
 40`; moves `push pull orbit truck rise pan tip zoom`, each with an amount (`push
 20%`, `truck left 30cm`, `orbit 40`) spread over the shot; `focus X` (a thing, a
-point or cm), `rack A B 1..2.5`, `roll 5`, `handheld`. Exact: `from x,y,z to x,y,z`
-looks from one point at the other; with `on X` it goes there and looks at X. y
-counts from the top of the place's table; from the floor outdoors or if you bring a
-table (74 high) or more than 110x50x90.
+point or cm), `rack A B 1..2.5`, `roll 5`, `handheld`. Exact: `from x,y,z to x,y,z`; with
+`on X` aims at X. y counts from the place's table, or the floor outdoors / with your own
+table (74 high) or >110x50x90.
 **Look** on a shot or for the film: `look kodak|fuji|cinestill|noir|digital`, `moody
 bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 **Titles** `title "MORNING" "a film about coffee"`, `low top left`, `serif`, `1..3s`.
 **Sound** What falls, splashes or is poured is heard, as are wind, sea or room until
 `sound rain 40%` replaces them; `sound none`; `music piano strings calm tempo 72`.
+**Rules** `must` checks your own rules in `em check` (broken: `!` and exit 3; kept: one
+word; changes no picture): `must mug on table`, `must ball in cup at 3s`, `must mug touch
+vase`, `must gap a b > 2cm`, `must size a < 80cm`, `must weight a < 400g`, `must holds a > 250ml`, `must see a > 20%`.
 
-`em check film.em` tells what shots show. A line with `!` is a mistake: things hang in
-the air, hide or cut through each other; with none it ends in `ok`. `em look film.em`
-shows every shot (`--at 1.5,4`: when; `--plain`: shapes, at once; `--quick`: a sketch),
-`em render film.em` the film, `em save film.em a.glb` a model. `em help look`:
-more.
+`em check film.em` checks shots (`!` is a mistake, else `ok`), `em look film.em` shows
+them (`--at 1.5,4`, `--plain`, `--quick`), `em render film.em` renders, `em save film.em
+a.glb` exports; `em help look` for more.
 
 More: `em card nature`, `physics`, `scene`, `picture`, `sound`, `modelling`,
 `materials`, `files`. `em words` tells of single words from them too: sow fetch swell

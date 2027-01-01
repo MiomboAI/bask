@@ -173,6 +173,14 @@ fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
             c.end()?;
             StmtKind::If(e, body, vec![])
         }
+        "must" => {
+            if !body.is_empty() {
+                return err(span, "must stands on a line of its own");
+            }
+            let args = c.rule_args()?;
+            c.end()?;
+            StmtKind::Cmd(Cmd { head: head.clone(), args, body, bind: None })
+        }
         _ if matches!(t.get(1), Some(Token { tok: Tok::Op("="), .. })) => {
             c.i = 2;
             if c.i >= t.len() {
@@ -315,6 +323,23 @@ impl<'a> Cur<'a> {
                 self.eat("=");
             }
             out.push(Arg { e, span });
+        }
+        Ok(out)
+    }
+
+    /// Arguments of a `must` rule, where comparison operators may stand between spaces.
+    fn rule_args(&mut self) -> Result<Vec<Arg>> {
+        let mut out = vec![];
+        while self.i < self.t.len() {
+            let span = self.span();
+            if let Some(Tok::Op(op)) = self.peek() {
+                if matches!(*op, "<" | ">" | "<=" | ">=" | "==" | "!=") {
+                    out.push(Arg { e: Expr::Name((*op).into()), span });
+                    self.i += 1;
+                    continue;
+                }
+            }
+            out.push(Arg { e: self.expr(false)?, span });
         }
         Ok(out)
     }

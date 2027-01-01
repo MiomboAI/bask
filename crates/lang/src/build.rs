@@ -212,7 +212,7 @@ pub struct Builder<'a> {
 pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "moon", "haze", "wind", "light", "title"];
 
 /// Heads that describe the film itself.
-const REEL: &[&str] = &["film", "shot", "fade", "flight"];
+const REEL: &[&str] = &["film", "shot", "fade", "flight", "must"];
 
 /// Is this a word of the language itself, which nobody can give a meaning of
 /// their own? A statement that begins with it would not find that.

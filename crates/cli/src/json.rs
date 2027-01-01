@@ -17,7 +17,7 @@ Lengths are numbers in cm, times in seconds. What there is none of is left out.
   errors    line, column, message, as far as there is a place; mended: the line as it should be
   files     what was written
   remarks   texts; with ! what looks wrong
-  check     seconds width height fps; shots: shot from to camera light;
+  check     seconds width height fps, kept; shots: shot from to camera light;
             things: shot name stuff size at view; events, notes, problems: shot text
   look      width height; pictures: shot seconds, from a side also size;
             single shot: whole (middle black burnt where noise focus note),

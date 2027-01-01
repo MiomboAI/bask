@@ -53,6 +53,10 @@ pub(crate) fn unit(s: &str) -> Option<(f32, Unit)> {
         "K" | "k" => (1.0, Unit::Kelvin),
         "%" => (0.01, Unit::Percent),
         "fps" => (1.0, Unit::Rate),
+        "g" => (1.0, Unit::Mass),
+        "kg" => (1000.0, Unit::Mass),
+        "ml" => (1.0, Unit::Volume),
+        "l" => (1000.0, Unit::Volume),
         _ => return None,
     })
 }
@@ -195,7 +199,7 @@ fn number(c: &[char], i: &mut usize, span: Span) -> Result<Tok> {
     }
     let suffix: String = c[s..*i].iter().collect();
     let Some((k, u)) = unit(&suffix) else {
-        return err(span, format!("unknown unit '{suffix}' (mm cm m km inch foot deg s K %)"));
+        return err(span, format!("unknown unit '{suffix}' (mm cm m km inch foot deg s K % g kg ml l)"));
     };
     if dims.len() > 1 {
         dims.iter_mut().for_each(|d| *d *= k);
@@ -223,6 +227,7 @@ mod tests {
         assert_eq!(toks("0.5 0 10 07:30"), [Tok::Num(0.5, Unit::None), Tok::Num(0.0, Unit::None), Tok::Num(10.0, Unit::None), Tok::Num(7.5, Unit::Clock)]);
         assert_eq!(toks("1.5e3 2e-1s"), [Tok::Num(1500.0, Unit::None), Tok::Num(0.2, Unit::Time)]);
         assert_eq!(toks("10inch 6foot 6ft 2x4inches"), [Tok::Num(25.4, Unit::Length), Tok::Num(182.88, Unit::Length), Tok::Num(182.88, Unit::Length), Tok::Dims(vec![5.08, 10.16])]);
+        assert_eq!(toks("250g 1.5kg 300ml 0.5l"), [Tok::Num(250.0, Unit::Mass), Tok::Num(1500.0, Unit::Mass), Tok::Num(300.0, Unit::Volume), Tok::Num(500.0, Unit::Volume)]);
         // The other short name is a word: soup in a bowl.
         assert!(lex("ball 2in", 0, 0).is_err_and(|e| e.msg.contains("(mm cm m km inch foot ")));
     }

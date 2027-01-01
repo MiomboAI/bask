@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 pub use footing::{Adrift, Off};
 pub use light::{Lamp, Lighting, Room, Sun};
-pub(crate) use footing::{adrift, is_judged_named, Ground, SWARM};
+pub(crate) use footing::{above, adrift, is_judged_named, lift, touch, Ground, SWARM};
 pub(crate) use grid::Grid;
 pub(crate) use light::lighting;
 pub(crate) use stuff::{hue, matters};
@@ -591,7 +591,7 @@ pub fn buries(names: &Names, eye: V3) -> Vec<String> {
 
 /// Is `p` inside the closed surface of `s`? What is open below, such as land,
 /// has no inside.
-fn within(s: &Solid, p: V3) -> bool {
+pub(crate) fn within(s: &Solid, p: V3) -> bool {
     let d = v3(0.271, 0.913, 0.305).norm();
     // Surfaces left minus surfaces entered on the way out.
     let left = |d: V3| {

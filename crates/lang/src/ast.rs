@@ -12,7 +12,7 @@ pub struct Span {
 }
 
 /// Dimension of a number. Values are stored in base units: cm, degrees,
-/// seconds, kelvin, hours.
+/// seconds, kelvin, hours, grams, millilitres.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Unit {
     None,
@@ -24,6 +24,8 @@ pub enum Unit {
     FStop,
     Clock,
     Rate,
+    Mass,
+    Volume,
 }
 
 impl Unit {
@@ -46,6 +48,8 @@ impl Unit {
             Unit::FStop => format!("f{v}"),
             Unit::Clock => format!("{}:{:02}", v as u32, (v.fract() * 60.0).round()),
             Unit::Rate => format!("{v}fps"),
+            Unit::Mass => format!("{v}g"),
+            Unit::Volume => format!("{v}ml"),
         }
     }
 }

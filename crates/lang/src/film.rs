@@ -14,6 +14,7 @@ use crate::lexicon::{self, may_be_off, Entry, File, Kind};
 use crate::limits;
 use crate::listed::{self, gathered, gathered_shown, Listed};
 use crate::look::is_look;
+use crate::must::{self, MomentView, Rule};
 use crate::names::Named;
 use crate::outlines;
 use crate::parse::parse;
@@ -105,11 +106,13 @@ pub struct Shot {
     /// Lettering on black by itself: nothing of the scene shows.
     pub card: bool,
     body: Vec<Stmt>,
+    /// Author-written `must` rules checked by `em check`; never alters rendered pictures.
+    rules: Vec<Rule>,
 }
 
 impl Default for Shot {
     fn default() -> Shot {
-        Shot { dur: 4.0, start: 0.0, fade: [0.0; 2], flight: None, card: false, common: vec![], body: vec![] }
+        Shot { dur: 4.0, start: 0.0, fade: [0.0; 2], flight: None, card: false, common: vec![], body: vec![], rules: vec![] }
     }
 }
 
@@ -299,6 +302,7 @@ impl Film {
                     }
                     shot.fade = take_fades(&mut shot.body, &mut errors);
                     shot.flight = take_flight(&mut shot.body, &mut errors);
+                    shot.rules = must::take_rules(&mut shot.body, false, &mut errors);
                     shot.body.append(&mut waiting);
                     f.shots.push(shot);
                 }
@@ -314,6 +318,7 @@ impl Film {
         }
         let [open, close] = take_fades(&mut common, &mut errors);
         let flight = take_flight(&mut common, &mut errors);
+        let film_rules = must::take_rules(&mut common, true, &mut errors);
         let only_cards = f.shots.iter().all(|s| s.card);
         if only_cards && (f.shots.is_empty() || !common.is_empty()) {
             f.shots.push(Shot::default());
@@ -322,6 +327,20 @@ impl Film {
         errors.extend(idle(&common, &seen, |w| f.lib.sets.contains_key(w)));
         f.shots.iter_mut().for_each(|s| s.join(&common));
         f.shots.iter_mut().filter(|s| !s.card).for_each(|s| s.flight = s.flight.or(flight));
+        for rule in film_rules {
+            match rule.at {
+                None => f.shots.iter_mut().filter(|s| !s.card).for_each(|s| s.rules.push(rule.clone())),
+                Some(t) => {
+                    let target = (0..f.shots.len())
+                        .find(|&i| !f.shots[i].card && t >= f.before(i) - 1e-3 && t <= f.before(i + 1) + 1e-3)
+                        .or_else(|| (0..f.shots.len()).rposition(|i| !f.shots[i].card));
+                    if let Some(i) = target {
+                        let local = t - f.before(i);
+                        f.shots[i].rules.push(rule.with_local_time(Some(local)));
+                    }
+                }
+            }
+        }
         let first = f.shots.iter().position(|s| !s.card).unwrap_or(0);
         let last = f.shots.iter().rposition(|s| !s.card).unwrap_or(0);
         f.shots[last].body.append(&mut waiting);
@@ -664,6 +683,9 @@ pub struct Survey {
     /// The lens that would show as much as was asked for, if the walls keep
     /// the camera from stepping back.
     pub cramped: Option<f32>,
+    /// Author `must` rules kept and broken in this shot.
+    pub rules_kept: usize,
+    pub rules_broken: Vec<String>,
     pub scene: Scene,
 }
 
@@ -747,6 +769,11 @@ pub struct Stage<'a> {
 /// The same light looks the same whenever it is built.
 fn lamp_seed(i: usize) -> u64 {
     hash::combine64(3, i as u64)
+}
+
+fn trim_sec(v: f32) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 fn is_sky(c: &Cmd) -> bool {
@@ -1067,20 +1094,33 @@ impl Stage<'_> {
             Lighting { sun: None, sky: None, place: None, lamps }
         };
 
+        let collisions = survey::collisions(first_names);
+        let touching = if full { outlines::touching(first_names, camera, self.aspect()) } else { vec![] };
+        let buried_in = survey::buries(first_names, camera.xf[0].o);
+        let steady = stills[1..].iter().all(|s| s.scene.is_lit_as(&stills[0].scene));
+        drop(view);
+        let (rules_kept, rules_broken) = if full && !self.film.shots[self.shot].rules.is_empty() {
+            self.check_dynamic_rules(&stills, &sights, &later, middle, self.film.shots[self.shot].dur)?
+        } else {
+            (0, vec![])
+        };
+
         Ok(Survey {
             things,
             lighting,
-            steady: stills[1..].iter().all(|s| s.scene.is_lit_as(&stills[0].scene)),
-            collisions: survey::collisions(first_names),
+            steady,
+            collisions,
             adrift,
-            touching: if full { outlines::touching(first_names, camera, self.aspect()) } else { vec![] },
-            buried_in: survey::buries(first_names, camera.xf[0].o),
+            touching,
+            buried_in,
             cramped: self.rig.cramped(),
             aimed: self.rig.aimed(),
             sights,
             later,
             missed,
             events,
+            rules_kept,
+            rules_broken,
             scene: stills.into_iter().next().expect("there are three").scene,
         })
     }
@@ -1093,6 +1133,7 @@ impl Stage<'_> {
         let cam0 = inst.rig.camera(0.0, &inst.rig, 0.0, [V3::ZERO; 2]);
         let cam_mid = inst.rig.camera(middle, &inst.rig, middle, [V3::ZERO; 2]);
         let cam_end = inst.rig.camera(dur, &inst.rig, dur, [V3::ZERO; 2]);
+        let cam_moves = cam_end != cam0;
         inst.scene.camera = cam0.clone();
         let env_at = |t: f32| match &inst.scene.env {
             Env::Sky(s) if self.place.is_none() => Env::Sky(Sky { drift: inst.wind.aloft() * (1e-3 * (start + t)), ..s.clone() }),
@@ -1129,6 +1170,11 @@ impl Stage<'_> {
         let collisions = survey::collisions(&inst.names);
         let touching = if full { outlines::touching(&inst.names, &cam0, self.aspect()) } else { vec![] };
         let buried_in = survey::buries(&inst.names, cam0.xf[0].o);
+        let (rules_kept, rules_broken) = if full && !self.film.shots[self.shot].rules.is_empty() {
+            self.check_static_rules(&inst, &view, &sights, &later, cam_moves, dur)
+        } else {
+            (0, vec![])
+        };
         drop(view);
         Survey {
             things,
@@ -1144,8 +1190,135 @@ impl Stage<'_> {
             later,
             missed,
             events: vec![],
+            rules_kept,
+            rules_broken,
             scene: inst.scene,
         }
+    }
+
+    /// Check `must` rules on a shot whose geometry does not change over time.
+    fn check_static_rules(&self, inst: &Instant, view: &Picture, sights: &[Sight], later: &[Sight], cam_moves: bool, dur: f32) -> (usize, Vec<String>) {
+        let things = listed::shown(&inst.names);
+        let (mut kept, mut broken) = (0usize, vec![]);
+        for rule in &self.film.shots[self.shot].rules {
+            if let Some(t) = rule.at {
+                if t > dur + 1e-3 {
+                    broken.push(format!("{}: {} s is past the end of the {} s shot", rule.text, trim_sec(t), trim_sec(dur)));
+                    continue;
+                }
+                let res = if !rule.needs_sight() || !cam_moves || t < 1e-3 {
+                    must::evaluate(rule, &MomentView { names: &inst.names, things: &things, place: self.place.as_ref(), picture: view, sights })
+                } else {
+                    let cam_t = inst.rig.camera(t, &inst.rig, t, [V3::ZERO; 2]);
+                    let pic_t = Picture::from_camera(&inst.scene, cam_t, self.aspect(), view.shared_world());
+                    let use_sights = if (t - dur).abs() < 1e-3 { later } else { &[] };
+                    must::evaluate(rule, &MomentView { names: &inst.names, things: &things, place: self.place.as_ref(), picture: &pic_t, sights: use_sights })
+                };
+                match res {
+                    Ok(()) => kept += 1,
+                    Err(why) => broken.push(format!("{}: {why}", rule.text)),
+                }
+            } else if !rule.needs_sight() || !cam_moves {
+                match must::evaluate(rule, &MomentView { names: &inst.names, things: &things, place: self.place.as_ref(), picture: view, sights }) {
+                    Ok(()) => kept += 1,
+                    Err(why) => broken.push(format!("{}: {why}", rule.text)),
+                }
+            } else {
+                let mut failed = None;
+                for &k in &[0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                    let t = dur * k;
+                    let res = if k == 0.0 {
+                        must::evaluate(rule, &MomentView { names: &inst.names, things: &things, place: self.place.as_ref(), picture: view, sights })
+                    } else {
+                        let cam_t = inst.rig.camera(t, &inst.rig, t, [V3::ZERO; 2]);
+                        let pic_t = Picture::from_camera(&inst.scene, cam_t, self.aspect(), view.shared_world());
+                        let use_sights = if k == 1.0 { later } else { &[] };
+                        must::evaluate(rule, &MomentView { names: &inst.names, things: &things, place: self.place.as_ref(), picture: &pic_t, sights: use_sights })
+                    };
+                    if let Err(why) = res {
+                        failed = Some((t, why));
+                        break;
+                    }
+                }
+                match failed {
+                    None => kept += 1,
+                    Some((t, why)) if t > 1e-3 => broken.push(format!("{}: at {} s, {why}", rule.text, trim_sec(t))),
+                    Some((_, why)) => broken.push(format!("{}: {why}", rule.text)),
+                }
+            }
+        }
+        (kept, broken)
+    }
+
+    /// Check `must` rules on a shot where things or lights move over time.
+    fn check_dynamic_rules(&mut self, stills: &[Still; 3], sights: &[Sight], later: &[Sight], middle: f32, dur: f32) -> Fallible<(usize, Vec<String>)> {
+        let rules = self.film.shots[self.shot].rules.clone();
+        // Collect any extra timestamps not already present in [0, middle, dur].
+        let mut need_times: Vec<f32> = vec![];
+        let known_at = |t: f32| t.abs() < 1e-3 || (t - middle).abs() < 1e-3 || (t - dur).abs() < 1e-3;
+        let mut add_time = |t: f32| {
+            if !known_at(t) && !need_times.iter().any(|&x| (x - t).abs() < 1e-3) {
+                need_times.push(t);
+            }
+        };
+        for rule in &rules {
+            match rule.at {
+                Some(t) if t <= dur + 1e-3 => add_time(t),
+                Some(_) => {}
+                None => {
+                    add_time(dur * 0.25);
+                    add_time(dur * 0.75);
+                }
+            }
+        }
+        let mut extra: Vec<(f32, Still)> = Vec::with_capacity(need_times.len());
+        for t in need_times {
+            extra.push((t, self.still(t)?));
+        }
+        let aspect = self.aspect();
+        let place = self.place.as_ref();
+        let eval_at = |rule: &Rule, t: f32| -> std::result::Result<(), String> {
+            let (still, use_sights): (&Still, &[Sight]) = if t.abs() < 1e-3 {
+                (&stills[0], sights)
+            } else if (t - middle).abs() < 1e-3 {
+                (&stills[1], &[])
+            } else if (t - dur).abs() < 1e-3 {
+                (&stills[2], later)
+            } else {
+                let s = extra.iter().find(|(x, _)| (*x - t).abs() < 1e-3).map(|(_, s)| s).expect("built above");
+                (s, &[])
+            };
+            let pic = Picture::new(&still.scene, aspect);
+            must::evaluate(rule, &MomentView { names: &still.names, things: &still.things, place, picture: &pic, sights: use_sights })
+        };
+        let (mut kept, mut broken) = (0usize, vec![]);
+        for rule in &rules {
+            if let Some(t) = rule.at {
+                if t > dur + 1e-3 {
+                    broken.push(format!("{}: {} s is past the end of the {} s shot", rule.text, trim_sec(t), trim_sec(dur)));
+                    continue;
+                }
+                match eval_at(rule, t) {
+                    Ok(()) => kept += 1,
+                    Err(why) => broken.push(format!("{}: {why}", rule.text)),
+                }
+            } else {
+                let times = [0.0, dur * 0.25, middle, dur * 0.75, dur];
+                let mut failed = None;
+                for &t in &times {
+                    if let Err(why) = eval_at(rule, t) {
+                        failed = Some((t, why));
+                        break;
+                    }
+                }
+                match failed {
+                    None => kept += 1,
+                    Some((t, why)) if t > 1e-3 => broken.push(format!("{}: at {} s, {why}", rule.text, trim_sec(t))),
+                    Some((_, why)) => broken.push(format!("{}: {why}", rule.text)),
+                }
+            }
+        }
+        Ok((kept, broken))
     }
 
     /// What of all that is `seen` does not stand anywhere, when nothing falls.
