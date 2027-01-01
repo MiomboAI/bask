@@ -191,12 +191,18 @@ impl Tracer<'_> {
     /// Neighbours of the paths `idx` where these have come to the points `at`,
     /// as far as they are known.
     fn neighbours(&self, p: &Paths, idx: &[u32; LANES], at: V3x8) -> Neighbours<V3x8> {
-        let mut near = kept(&p.neighbours, idx);
         let fresh = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.beside[idx[l] as usize] == Beside::Lens) as u32) << l));
-        if fresh.any() {
-            let lens = from_lens(&self.r.scene.camera, self.set, V3x8::load_at(&p.d, idx), Fx8::load_at(&p.s, idx));
-            near = select(fresh, &lens, &near);
-        }
+        let mut near = if fresh.all() {
+            from_lens(&self.r.scene.camera, self.set, V3x8::load_at(&p.d, idx), Fx8::load_at(&p.s, idx))
+        } else {
+            let near = kept(&p.neighbours, idx);
+            if fresh.any() {
+                let lens = from_lens(&self.r.scene.camera, self.set, V3x8::load_at(&p.d, idx), Fx8::load_at(&p.s, idx));
+                select(fresh, &lens, &near)
+            } else {
+                near
+            }
+        };
         near.pass((at - V3x8::load_at(&p.from, idx)).len());
         near
     }
@@ -205,8 +211,13 @@ impl Tracer<'_> {
     /// blue light of the paths `idx` comes from, which have met it at the points
     /// `at`.
     pub(super) fn hue(&self, p: &Paths, idx: &[u32; LANES], at: V3x8, ng: V3x8) -> V3x8 {
+        // Primary rays have zero chromatic spread (`Beside::Lens`) and unknown paths return zero.
+        let bent = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.beside[idx[l] as usize] == Beside::Known) as u32) << l));
+        if !bent.any() {
+            return V3x8::zero();
+        }
         let hues = self.parted(p, idx, at, ng);
-        V3x8::select(self.known(p, idx), hues.dp[0], V3x8::zero())
+        V3x8::select(bent, hues.dp[0], V3x8::zero())
     }
 
     fn parted(&self, p: &Paths, idx: &[u32; LANES], at: V3x8, ng: V3x8) -> Hues<V3x8> {
@@ -226,15 +237,19 @@ impl Tracer<'_> {
     /// Sides of the area that a pixel sees of the surfaces `f`, as steps along
     /// them. None where neighbours are not known.
     pub(super) fn pixel(&self, p: &Paths, idx: &[u32; LANES], f: &Faces) -> [V3x8; 2] {
+        let known = self.known(p, idx);
+        if !known.any() {
+            return [V3x8::zero(); 2];
+        }
         let mut near = self.neighbours(p, idx, f.at.p);
         let d = V3x8::load_at(&p.d, idx);
         near.land(d, f.ng, (-d.dot(f.ng)).max(Fx8::splat(0.02)).recip());
-        let per = self.known(p, idx).select(Fx8::splat(2.0 / (again(self.set) * FILM)), Fx8::zero());
+        let per = known.select(Fx8::splat(2.0 / (again(self.set) * FILM)), Fx8::zero());
         [near.dp[0] * per, near.dp[1] * per]
     }
 
     /// Lanes whose neighbours are known.
-    fn known(&self, p: &Paths, idx: &[u32; LANES]) -> Mx8 {
+    pub(super) fn known(&self, p: &Paths, idx: &[u32; LANES]) -> Mx8 {
         Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.beside[idx[l] as usize] != Beside::Unknown) as u32) << l))
     }
 
@@ -256,37 +271,45 @@ impl Tracer<'_> {
         if !known.any() {
             return None;
         }
-        let d = V3x8::load_at(&p.d, idx);
+        let d_in = V3x8::load_at(&p.d, idx);
         let mut near = self.neighbours(p, idx, f.at.p);
-        near.land(d, f.ng, (-d.dot(f.ng)).max(Fx8::splat(0.02)).recip());
-        let hues = self.parted(p, idx, f.at.p, f.ng);
+        let inv_cos = (-d_in.dot(f.ng)).max(Fx8::splat(0.02)).recip();
+        near.land(d_in, f.ng, inv_cos);
+        let has_hue = is(&|l| beside(l) == Beside::Known);
+        let hues = if has_hue.any() {
+            let mut h = kept(&p.hues, idx);
+            h.pass((f.at.p - V3x8::load_at(&p.from, idx)).len());
+            h.land(d_in, f.ng, inv_cos);
+            h
+        } else { Hues { dp: [V3x8::zero()], dd: [V3x8::zero()] } };
 
-        let (n, one) = (bsdf.normal(), Fx8::one());
+        let (n, one, zero) = (bsdf.normal(), Fx8::one(), Fx8::zero());
         let (ways, slopes) = f.at.turns();
-        let patch = near.dp.iter().fold(Fx8::zero(), |sum, p| sum + p.len2()) * again(self.set).powi(-2);
-        let c = Curve { n, ways, slopes: slopes.map(|v| v * f.outside.select(one, -one)) }
-            .trusted(f.at.p, Fx8::from_array(f.item.map(|i| i as f32)), patch * ASKED);
-        let (eta, cos) = (over.eta.recip(), d.dot(n));
+        let c = Curve { n, ways, slopes: slopes.map(|v| v * f.outside.select(one, -one)) };
+        let c = if slopes[0].len2().gt(zero).any() || slopes[1].len2().gt(zero).any() {
+            let patch = near.dp.iter().fold(zero, |sum, p| sum + p.len2()) * again(self.set).powi(-2);
+            c.trusted(f.at.p, Fx8::from_array(f.item.map(|i| i as f32)), patch * ASKED)
+        } else { c };
+        let (eta, cos) = (over.eta.recip(), d_in.dot(n));
         let deep = one - eta.sq() * (one - cos.sq());
         let bends = [Bend::mirror(cos), Bend::lens(eta, cos, -deep.max(Fx8::splat(1e-6)).sqrt())];
         let back = is(&|l| p.inside[idx[l] as usize] == Inside::AIR);
-        let ahead = is(&|l| over.far[l] == Inside::AIR) & deep.gt(Fx8::zero()) & Mx8::splat(!thin);
-        let d = V3x8::select(back, bends[0].apply(d, n), bends[1].apply(d, n));
-        let (sent, across) = bsdf.mirror_shares();
+        let ahead = is(&|l| over.far[l] == Inside::AIR) & deep.gt(zero) & Mx8::splat(!thin);
+        let d = V3x8::select(back, bends[0].apply(d_in, n), bends[1].apply(d_in, n));
+        let (sent, across_share) = bsdf.mirror_shares();
+        let transmits = across_share.max_comp().gt(zero).any() || !back.all() || !over.eta.eq(one).all();
+        let r_after = near.turn(d_in, &c, &bends[0]);
+        let r_hues = hues.part(d_in, &c, &bends[0], over.parts);
+        let after = [r_after, if transmits { near.turn(d_in, &c, &bends[1]) } else { r_after }];
+        let hues_out = [r_hues, if transmits { hues.part(d_in, &c, &bends[1], over.parts) } else { r_hues }];
         let mut cone = Cone {
-            lanes: known & (back | ahead),
-            back,
-            share: V3x8::select(back, sent, across),
-            d,
-            across: d.basis(),
-            density: one,
-            least: (APART * again(self.set)).powi(-2),
-            known,
-            after: bends.map(|b| near.turn(V3x8::load_at(&p.d, idx), &c, &b)),
-            hues: bends.map(|b| hues.part(V3x8::load_at(&p.d, idx), &c, &b, over.parts)),
+            lanes: known & (back | ahead), back, share: V3x8::select(back, sent, across_share),
+            d, across: d.basis(), density: one, least: (APART * again(self.set)).powi(-2), known, after, hues: hues_out,
         };
-        cone.density = cone.spread(Fx8::splat(f32::INFINITY)).1;
-        cone.lanes = cone.lanes & cone.density.lt(Fx8::splat(CLOSE));
+        if cone.lanes.any() {
+            cone.density = cone.spread(Fx8::splat(f32::INFINITY)).1;
+            cone.lanes = cone.lanes & cone.density.lt(Fx8::splat(CLOSE));
+        }
         Some(cone)
     }
 }

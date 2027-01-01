@@ -1,31 +1,37 @@
-//! The image of a small thing at one instant: which places on the film see it
-//! through which part of the pupil.
+//! The image of a small thing at one instant: where it projects on the film, how
+//! wide its blur disc is, and where lines between the pupil and its face pass.
+//!
+//! Submodules separate lens-glass evaluation (`glass`) and batched occlusion ray
+//! generation (`rays`) from the per-instant geometry held here.
 
-use super::hidden::{MORE, RAYS};
+mod glass;
+mod rays;
+
+pub(in crate::bokeh) use glass::{FilmPacket, Glass, Seen};
+pub(in crate::bokeh) use rays::{points_base, push_trail_rays, shared_disc, PixelGen, Samples8, SightPrep};
+
+use super::hidden::MORE;
 use super::parts::Part;
 use super::uneven::Uneven;
 use super::{When, SMALL};
 use crate::camera::stretch;
-use crate::lens::{open, Lens, Marks};
+use crate::lens::Lens;
 use crate::matter::{Between, Goal, Sight};
 use crate::prepare::Prepared;
 use em_base::hash::combine;
-use em_base::sampler::evenly;
 use em_base::{v3, Aabb, Fx8, Mx8, V3x8, Xf, LANES, V3};
 use em_field::Machine;
 use em_geo::{Hit, Rays};
 use em_scene::{Camera, Light, LightShape, Scene};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 use std::ops::Range;
 
 /// Pixels between the places on the film where neighbouring points of a lamp show
 /// up to which every line may go to the same points in all pixels, and from which
 /// on they have to be anywhere.
 const CLOSE: [f32; 2] = [1.5, 3.0];
-/// Where the points of all lamps begin.
-const POINTS: u32 = 0x6c61_6d70;
 /// Radius of the disc that a pixel is as good as.
-const GRAIN: f32 = 0.6;
+pub(super) const GRAIN: f32 = 0.6;
 /// The sun stands as good as infinitely far away, cm.
 const AWAY: f32 = 1e7;
 
@@ -38,16 +44,16 @@ pub(crate) struct Image {
     /// A lens that does not bend the picture would show it here, and light
     /// through the rim of the pupil so far away from there. What there is
     /// around that place looks at most this much larger.
-    ideal: (f32, f32),
+    pub(super) ideal: (f32, f32),
     pub blur: (f32, f32),
     pub larger: f32,
     /// Size of a cm there, and of a square cm that faces the lens.
     pub scale: f32,
     square: f32,
-    eye: Xf,
+    pub(super) eye: Xf,
     /// Half-axes of the pupil, cm.
-    pupil: (f32, f32),
-    s: f32,
+    pub(super) pupil: (f32, f32),
+    pub(in crate::bokeh) s: f32,
     /// Distances to the point and to what is in focus.
     depth: f32,
     focus: f32,
@@ -92,14 +98,14 @@ impl Image {
 }
 
 #[derive(Clone)]
-pub(super) struct Spot {
-    image: Image,
+pub(in crate::bokeh) struct Spot {
+    pub(in crate::bokeh) image: Image,
     /// Centre and half-axes of the face that the thing turns to the lens.
-    face: [V3; 3],
+    pub(super) face: [V3; 3],
     pub goal: Goal,
     /// Area of its image, were it sharp, and the radius of a disc like that.
-    area: f32,
-    own: f32,
+    pub(super) area: f32,
+    pub(in crate::bokeh) own: f32,
     /// What it sends to the lens, and the share of the light from behind it
     /// that it keeps out.
     pub light: V3,
@@ -111,7 +117,7 @@ pub(super) struct Spot {
     pub uneven: Uneven,
     /// The share of the lens's errors that its disc shows, and whether that is no
     /// larger than what makes it.
-    flaws: f32,
+    pub(super) flaws: f32,
     in_focus: bool,
     /// Nothing stands between it and the lens.
     pub open: bool,
@@ -135,25 +141,6 @@ fn face(shape: &LightShape, eye: V3) -> Option<([V3; 3], f32)> {
         }
         LightShape::Sun { .. } => return None,
     })
-}
-
-/// What a lens does to the light of one thing, and what is left of the thing's own patches
-/// and sides behind its size, worked out once for all of its disc.
-pub(super) struct Glass<'a> {
-    lens: Lens<'a>,
-    marks: Marks,
-    lamp: Uneven,
-}
-
-/// How eight points of the film see a thing.
-#[derive(Copy, Clone)]
-pub(super) struct Seen {
-    /// Share of the pupil that sees it, per colour.
-    pub share: V3x8,
-    /// Where on the pupil, for green light, and how far inside that, for all.
-    pub x: Fx8,
-    pub y: Fx8,
-    pub inside: Fx8,
 }
 
 impl Spot {
@@ -207,10 +194,7 @@ impl Spot {
         Spot::new(image, [c, V3::ZERO, V3::ZERO], area)
     }
 
-    /// As it is drawn in a picture with pixels of this size. It may be in
-    /// focus: a blur that is not large against the thing, a pixel and those errors
-    /// of the lens that its disc cannot show is replaced by one that is, and that
-    /// spreads the light as far as all of them do together.
+    /// As it is drawn in a picture with pixels of this size.
     pub fn eased(mut self, lens: &Lens, pixel: f32) -> Spot {
         self.flaws = self.shown(lens);
         let ((shift, rest), own) = (self.hidden(lens), self.radius(pixel));
@@ -227,30 +211,29 @@ impl Spot {
         lens.shown(self.least_blur().copysign(self.image.blur.0), self.image.x.powi(2) + self.image.y.powi(2))
     }
 
-    /// What the errors that it cannot show add to its blur radius, and the radius of
-    /// what they make of a point.
     fn hidden(&self, lens: &Lens) -> (f32, f32) {
         let (shift, rest) = lens.near_focus(self.image.x.powi(2) + self.image.y.powi(2));
         let left = 1.0 - self.shown(lens);
         (left * shift, left * rest)
     }
 
-    fn least_blur(&self) -> f32 {
+    pub fn least_blur(&self) -> f32 {
         self.image.blur.0.abs().min(self.image.blur.1.abs())
     }
 
-    /// Radius of the sharp image, as pixels see it.
     fn radius(&self, pixel: f32) -> f32 {
         self.own.hypot(GRAIN * pixel)
     }
 
-    /// Is the image so small against its blur or a pixel that most paths would
-    /// miss it?
-    pub fn is_lost(&self, lens: &Lens, pixel: f32) -> bool {
+    /// Is the image so small against its blur, a pixel, or its shutter motion that
+    /// most paths would miss it? Rectangular lamps larger than a few pixels keep their
+    /// shape in path tracing unless blurred.
+    pub fn is_lost(&self, lens: &Lens, pixel: f32, way: f32, round: bool) -> bool {
         let turned = self.image.depth / (self.face[0] - self.image.eye.o).len();
         let size = self.face[1].len().max(self.face[2].len()) * self.image.scale * turned;
         let (shift, rest) = self.hidden(lens);
-        size < SMALL * (self.least_blur() + shift).hypot(rest).hypot(GRAIN * pixel)
+        let motion = if round || size <= 2.5 * pixel { 0.5 * way } else { 0.0 };
+        size < SMALL * (self.least_blur() + shift).hypot(rest).hypot(GRAIN * pixel).hypot(motion)
     }
 
     /// From the middle of the lens to the thing: start, direction, distance.
@@ -275,8 +258,7 @@ impl Spot {
         self.image.blur.0.abs().max(self.image.blur.1.abs())
     }
 
-    /// The patch of the pupil that sees it from one place is as large as its
-    /// image, blurred by the pixel: radius of that in pupil radii.
+    /// The patch of the pupil that sees it from one place, in pupil radii.
     pub fn soft(&self, pixel: f32) -> f32 {
         self.radius(pixel) / self.least_blur()
     }
@@ -286,14 +268,12 @@ impl Spot {
         self.area / (PI * self.image.blur.0 * self.image.blur.1).abs()
     }
 
-    /// Radius of its disc, and that of its image were it sharp, in pixels of this size.
+    /// Radius of its disc, and that of its image were it sharp, in pixels.
     pub fn radii(&self, pixel: f32) -> (f32, f32) {
         ((self.image.blur.0 * self.image.blur.1).abs().sqrt() / pixel, self.own / pixel)
     }
 
-    /// Where something solid stands in the way of `many` lines from all over the pupil: how much
-    /// smaller there the image of the lamp is, seen through the pupil as its disc shows it, than
-    /// right before the lens. In focus it is nothing.
+    /// Where something solid stands in the way of `many` lines from all over the pupil.
     pub fn nearer(&self, r: &Prepared, many: usize) -> Vec<f32> {
         let ((rx, ry), beyond) = (self.image.pupil, self.image.depth / self.image.focus);
         let from = |i: usize| {
@@ -312,8 +292,35 @@ impl Spot {
     }
 
     /// How far from its place there may be light.
-    fn bounds(&self, lens: &Lens, pixel: f32) -> f32 {
+    pub fn bounds(&self, lens: &Lens, pixel: f32) -> f32 {
         (self.reach() + lens.worst()) * (1.0 + self.soft(pixel) + lens.beyond(self.least_blur())) * self.image.larger
+    }
+
+    /// Tight disc radius on the film (excluding lens error padding), for bounding
+    /// shutter overlap during occlusion sampling of moving lamps.
+    pub fn disc_reach(&self, pixel: f32) -> f32 {
+        self.reach() * (1.0 + 0.5 * self.soft(pixel)) * self.image.larger
+    }
+
+    /// Linearly interpolate all fields between two keyframes along a moving trail.
+    #[inline(always)]
+    pub fn lerp_full(&self, other: &Spot, t: f32) -> Spot {
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        let (a, b) = (&self.image, &other.image);
+        let s = m(a.s, b.s);
+        let image = Image {
+            x: m(a.x, b.x), y: m(a.y, b.y),
+            ideal: (m(a.ideal.0, b.ideal.0), m(a.ideal.1, b.ideal.1)),
+            blur: (m(a.blur.0, b.blur.0), m(a.blur.1, b.blur.1)),
+            larger: m(a.larger, b.larger), scale: m(a.scale, b.scale), square: m(a.square, b.square),
+            eye: a.eye.lerp(&b.eye, t), s, depth: m(a.depth, b.depth), focus: m(a.focus, b.focus), ..*a
+        };
+        Spot {
+            image, face: [0, 1, 2].map(|k| self.face[k].mix(other.face[k], t)),
+            area: m(self.area, other.area), own: m(self.own, other.own), light: self.light.mix(other.light, t),
+            cover: m(self.cover, other.cover), when: When { s, at: (0.5, 0.5), rank: 0, of: 0, turn: None },
+            flaws: m(self.flaws, other.flaws), ..self.clone()
+        }
     }
 
     /// Rows of a `w` by `h` picture that may show it.
@@ -326,14 +333,11 @@ impl Spot {
 
     /// Where it may be found on the film from left to right, at this height.
     pub fn across(&self, y: f32, glass: &Glass, pixel: f32) -> Option<Range<f32>> {
-        let far = self.bounds(&glass.lens, pixel);
-        ((y - self.image.y).abs() <= far).then(|| self.image.x - far..self.image.x + far)
-    }
-
-    /// The lens as its disc shows it.
-    pub fn glass<'a>(&self, lens: &Lens<'a>, pixel: f32) -> Glass<'a> {
-        let (bx, by) = self.image.blur;
-        Glass { lens: lens.with_errors(self.flaws), marks: lens.marks((bx * by).abs().sqrt(), self.soft(pixel)), lamp: self.uneven.behind(self.soft(pixel)) }
+        let (far, dy) = (self.bounds(&glass.lens, pixel), y - self.image.y);
+        (dy.abs() <= far).then(|| {
+            let dx = (far * far - dy * dy).max(0.0).sqrt();
+            self.image.x - dx..self.image.x + dx
+        })
     }
 
     /// Where something that hardly moves is on the whole at the instants `all`.
@@ -351,46 +355,17 @@ impl Spot {
         (off(x, own.0, mid.0, blur.0), off(1.0 - y, own.1, mid.1, blur.1))
     }
 
-    /// What eight points of the film see of it.
-    #[inline(always)]
-    pub fn shine(&self, glass: &Glass, cam: &Camera, hx: Fx8, hy: Fx8, pixel: f32) -> Seen {
-        let lens = &glass.lens;
-        let h2 = hx * hx + hy * hy;
-        let bend = h2 * cam.distortion + 1.0;
-        let q = (hx * bend - self.image.ideal.0, hy * bend - self.image.ideal.1);
-        let soft = Fx8::splat(self.soft(pixel));
-        let whole = Fx8::from_array(h2.to_array().map(|h| 1.0 / lens.area(h.sqrt())));
-        let of = |c: usize| {
-            let (x, y, spread) = lens.trace_back(c, q, self.image.blur, h2, soft);
-            (Fx8::splat(self.area) / spread.max(Fx8::splat(1e-12)) * whole, lens.inside(x, y, hx, hy), (x, y))
-        };
-        let (r, g, b) = (of(0), of(1), of(2));
-        let inside = V3x8::new(r.1, g.1, b.1);
-        let open = V3x8::new(open(r.1, soft), open(g.1, soft), open(b.1, soft));
-        // The light of a wide lamp comes through all of a patch, which is nearer to the middle
-        // of the pupil on the whole than the middle of the patch.
-        let nearer = (soft * soft + 1.0).recip();
-        let share = glass.marks.bent(inside, open) * V3x8::new(r.0, g.0, b.0) * glass.marks.at(lens, g.2, (hx, hy)) * glass.lamp.at(g.2 .0 * nearer, g.2 .1 * nearer);
-        Seen { share, x: g.2 .0, y: g.2 .1, inside: g.1.min(r.1).min(b.1) }
-    }
-
-    /// From the pupil to the thing, `end` away from its centre. All such lines
-    /// that belong to one place on the film meet where it is focused, so that
-    /// edges there are as sharp before the thing as before anything else. In
-    /// focus itself they need not be moved for that.
+    /// From the pupil to the thing, `end` away from its centre.
     fn line(&self, start: V3, end: V3) -> (V3, V3) {
         let o = if end == V3::ZERO { start } else { start + end * self.slip() };
         (o, self.face[0] + end - o)
     }
 
-    /// How far a line starts from its pupil point, for one that ends beside the
-    /// centre of the thing.
-    fn slip(&self) -> f32 {
+    pub(super) fn slip(&self) -> f32 {
         if self.in_focus { 0.0 } else { self.image.focus / (self.image.focus - self.image.depth) }
     }
 
-    /// Where lines to it from pupil points in these ranges along both axes are when they
-    /// have come that far, from 0 at the lens to 1 at the thing.
+    /// Where lines to it from pupil points in these ranges lie at fraction `at` along their way.
     pub fn section(&self, points: [[f32; 2]; 2], at: f32) -> Aabb {
         let ((rx, ry), eye) = (self.image.pupil, &self.image.eye);
         let [(x, wide), (y, high)] = points.map(|[a, b]| ((a + b) * 0.5, (b - a) * 0.5));
@@ -402,12 +377,8 @@ impl Spot {
         Aabb::new(mid - half, mid + half)
     }
 
-    /// From where to where on that way the edges of what stands there blur over less than
-    /// `wide` pixels to either side: around what is in focus.
+    /// Range along the ray where edges of occluders blur over less than `wide` pixels.
     pub fn sharp(&self, wide: f32, pixel: f32) -> Option<[f32; 2]> {
-        // An edge is seen beside the middle of the thing as another pixel sees it in the
-        // middle. How far that one is away grows from the lens to the thing, from below
-        // nothing if it is behind the place in focus.
         let (blur, slip) = (self.image.blur, self.slip());
         let step = pixel * (self.image.pupil.0 / blur.0).abs().max((self.image.pupil.1 / blur.1).abs());
         let away = wide * step / self.face[1].len().min(self.face[2].len()).max(1e-9);
@@ -420,27 +391,13 @@ impl Spot {
         self.face[1] == V3::ZERO
     }
 
-    /// Where line `i` of a pixel runs: its instant, its place in the pixel, and the
-    /// share of the lamp within its end and the turn around the lamp's middle.
-    /// The first go anywhere, so that together they miss little. Of a lamp among
-    /// twigs all pixels see the same small part: would each go on looking at points
-    /// of its own, some found more of it than others, and the disc were torn. So all
-    /// look at the same ones. Only of a large lamp those would show one by one: there
-    /// each pixel has all of them moved by as much as it takes.
-    fn spread(&self, seed: u32, i: u32, pixel: f32) -> [f32; 5] {
-        let [s, px, py, far, turn] = evenly(seed, i);
-        if i < RAYS as u32 {
-            return [s, px, py, far, turn];
-        }
-        let ([.., within, around], [.., far, turn]) = (evenly(POINTS, i), evenly(seed, 0));
+    /// How much to shift shared lamp points per pixel so individual points never show on a large lamp.
+    pub fn spread_loose(&self, pixel: f32) -> f32 {
         let apart = 2.0 * (self.area / MORE as f32).sqrt() / pixel;
-        let loose = ((apart - CLOSE[0]) / (CLOSE[1] - CLOSE[0])).clamp(0.0, 1.0);
-        let mix = |fixed: f32, own: f32| (fixed + loose * own).fract();
-        [s, px, py, mix(within, far), mix(around, turn)]
+        ((apart - CLOSE[0]) / (CLOSE[1] - CLOSE[0])).clamp(0.0, 1.0)
     }
 
-    /// Ranges along both axes of the pupil points through which the pixels in the
-    /// lanes `lit` look at it.
+    /// Ranges along both axes of the pupil points through which `lit` lanes look at it.
     pub fn points(&self, c: &Seen, lit: Mx8, pixel: f32) -> [[f32; 2]; 2] {
         let range = |v: Fx8, blur: f32| {
             let more = 0.5 * self.side(pixel) / blur.abs();
@@ -449,38 +406,30 @@ impl Spot {
         [range(c.x, self.image.blur.0), range(c.y, self.image.blur.1)]
     }
 
-    /// Side of the part of a pixel that is looked through at one instant.
-    fn side(&self, pixel: f32) -> f32 {
-        pixel / (self.when.of as f32).sqrt()
+    pub(super) fn side(&self, pixel: f32) -> f32 {
+        pixel / (self.when.of.max(1) as f32).sqrt()
     }
 
-    /// Number `i` of the lines by which the pixel in lane `l` of `c` sees the
-    /// thing, all around the place and the instant that this looks at, or the one in
-    /// their middle.
-    pub fn sight_to(&self, c: &Seen, l: usize, seed: u32, i: Option<u32>, pixel: f32) -> Sight {
+    /// Centre line of sight from lane `l` of `c` to a point speck.
+    pub fn center_sight(&self, c: &Seen, l: usize, seed: u32) -> Sight {
         let (rx, ry) = self.image.pupil;
-        let [s, px, py, far, turn] = i.map_or([0.5, 0.5, 0.5, 0.0, 0.0], |i| self.spread(seed, i, pixel));
-        // A disc that stands still is cut all along the exposure by what moves, in
-        // every row alike.
-        let (of, side) = (self.when.of as f32, self.side(pixel));
-        let s = if self.when.turn.is_some() { s } else { self.image.s + (s - 0.5) / of };
-        let x = c.x.to_array()[l] + (px - 0.5) * side / self.image.blur.0;
-        let y = c.y.to_array()[l] + (py - 0.5) * side / self.image.blur.1;
-        let (sin, cos) = (turn * TAU).sin_cos();
-        let (o, to) = self.line(self.image.eye.point(v3(x * rx, y * ry, 0.0)), (self.face[1] * cos + self.face[2] * sin) * far.sqrt());
-        let sight = Sight::to_light(o, to.norm(), to.len(), self.goal, s, combine(seed, i.unwrap_or(0)));
-        Sight { lens: true, ..sight }
+        let (o, to) = self.line(self.image.eye.point(v3(c.x.lane(l) * rx, c.y.lane(l) * ry, 0.0)), V3::ZERO);
+        let dist = to.len();
+        let d = if dist > 0.0 { to * (1.0 / dist) } else { V3::Z };
+        let s = if self.when.turn.is_some() { 0.5 } else { self.image.s };
+        Sight { lens: true, ..Sight::to_light(o, d, dist, self.goal, s, combine(seed, 0)) }
     }
 
-    /// What gets through along each, with nothing in their way but what is `there`.
-    pub fn left(&self, r: &Prepared, there: &Between, mut sights: Vec<Sight>, m: &mut Machine) -> Vec<V3> {
+    /// Dim lines of sight in place against what is `there`.
+    pub fn dim(&self, r: &Prepared, there: &Between, sights: &mut [Sight], m: &mut Machine) {
         let mut all: Vec<&mut Sight> = sights.iter_mut().collect();
         r.matter.dim_by(there, m, &mut all);
         if self.goal == Goal::Sun {
             r.dim_sun(m, &mut all);
         }
-        sights.iter_mut().for_each(|s| r.clouds.dim(s));
-        sights.into_iter().map(|s| s.left).collect()
+        if !r.clouds.is_empty() {
+            sights.iter_mut().for_each(|s| r.clouds.dim(s));
+        }
     }
 }
 
@@ -489,12 +438,39 @@ mod tests {
     use super::*;
     use crate::bokeh::{instants, Bokeh};
     use crate::camera;
-    use em_base::sampler::Sampler8;
+    use em_base::sampler::{evenly, Sampler8};
     use em_base::{Ix8, LANES};
     use em_scene::{Item, Make, Material};
+    use rays::POINTS;
+    use std::f32::consts::TAU;
     use std::sync::Arc;
 
-    /// A camera at the origin focused at 100 cm and one lamp at `c`.
+    impl Spot {
+        fn spread_at(seed: u32, own: [f32; 2], loose: f32, i: u32, shared: bool) -> [f32; 5] {
+            let [s, px, py, far, turn] = evenly(seed, i);
+            if !shared {
+                return [s, px, py, far, turn];
+            }
+            let [.., within, around] = evenly(POINTS, i);
+            let mix = |fixed: f32, own: f32| (fixed + loose * own).fract();
+            [s, px, py, mix(within, own[0]), mix(around, own[1])]
+        }
+
+        fn sight_to(&self, c: &Seen, l: usize, seed: u32, spread: Option<(u32, bool, [f32; 2], f32)>, pixel: f32) -> Sight {
+            let (rx, ry) = self.image.pupil;
+            let [s, px, py, far, turn] = spread.map_or([0.5, 0.5, 0.5, 0.0, 0.0], |(i, shared, own, loose)| Spot::spread_at(seed, own, loose, i, shared));
+            let (of, side) = (self.when.of as f32, self.side(pixel));
+            let s = if self.when.turn.is_some() { s } else if self.when.of == 0 { self.image.s } else { self.image.s + (s - 0.5) / of };
+            let x = c.x.lane(l) + (px - 0.5) * side / self.image.blur.0;
+            let y = c.y.lane(l) + (py - 0.5) * side / self.image.blur.1;
+            let (sin, cos) = (turn * TAU).sin_cos();
+            let (o, to) = self.line(self.image.eye.point(v3(x * rx, y * ry, 0.0)), (self.face[1] * cos + self.face[2] * sin) * far.sqrt());
+            let dist = to.len();
+            let d = if dist > 0.0 { to * (1.0 / dist) } else { V3::Z };
+            Sight { lens: true, ..Sight::to_light(o, d, dist, self.goal, s, combine(seed, spread.map_or(0, |s| s.0))) }
+        }
+    }
+
     fn scene(c: V3, r: f32, fstop: f32) -> Scene {
         scene_with(LightShape::Sphere { c, r }, fstop)
     }
@@ -511,12 +487,10 @@ mod tests {
             no_shadow: false,
             off_camera: false,
         };
-        // Rays know nothing of what lies on the glass, nor of what is lost there.
         let camera = Camera { make: Make { polish: 0.0, dust: 0.0, fade: 0.0, coma: 0.0, slanted: [0.0; 2], ..Make::default() }, ..camera };
         Scene { items: vec![item], lights: vec![light], camera, ..Scene::default() }
     }
 
-    /// Share of a pixel's camera rays that end on the lamp.
     fn found(sc: &Scene, w: usize, h: usize, x: f32, y: f32) -> f32 {
         let meets = |o: V3, d: V3| match sc.lights[0].shape {
             LightShape::Sphere { c, r } => (c - o - d * (c - o).dot(d)).len2() < r * r,
@@ -551,14 +525,12 @@ mod tests {
             (v3(8.0, 3.0, -400.0), 2.0, 1.8),
             (v3(-120.0, 50.0, -700.0), 1.5, 2.8),
             (v3(-3.0, 1.0, -45.0), 0.1, 2.0),
-            // Two thirds the size of its blur.
             (v3(-20.0, 5.0, -300.0), 2.0, 2.8),
         ] {
             let sc = scene(c, r, fstop);
             assert!(Bokeh::new(&sc, None, w).draws(0), "{c:?} should be drawn");
             let spot = Spot::of_lamp(&sc, 0, 0.5).unwrap();
             let glass = spot.glass(&Lens::new(&sc.camera), 2.0 / w as f32);
-            // From the middle of the disc to its rim.
             for k in [0.0, 0.5, 0.8, 0.97] {
                 let (x, y) = (spot.image.x + spot.image.blur.0 * k * 0.6, spot.image.y - spot.image.blur.1 * k * 0.8);
                 let (px, py) = ((x + 1.0) * w as f32 * 0.5, h as f32 * 0.5 - y * w as f32 * 0.5);
@@ -569,13 +541,10 @@ mod tests {
         }
     }
 
-    /// What is as large as its blur is as bright and as wide in parts as paths find it,
-    /// though a little blunt where it comes to a point, and nowhere do the parts show.
     #[test]
     fn large_lamps_are_as_bright_in_parts_as_found_ones() {
         let (w, h) = (960, 540);
         let pixel = 2.0 / w as f32;
-        // Half a window, one that is seen at an angle, a ball and a larger one.
         let window = |u: V3, v: V3| LightShape::Rect { c: v3(-30.0, 20.0, -400.0), u, v };
         for shape in [
             window(v3(2.5, 0.0, 0.0), v3(0.0, 9.0, 0.0)),
@@ -608,8 +577,6 @@ mod tests {
         }
     }
 
-    /// Out of focus the sun is as bright as if paths had to find it, and in
-    /// focus it is left to them.
     #[test]
     fn drawn_suns_are_as_bright_as_found_ones() {
         let (w, h) = (960, 540);
@@ -620,7 +587,6 @@ mod tests {
         assert!(!Bokeh::new(&Scene { camera: camera(22.0), ..Scene::default() }, Some(light.clone()), w).draws_sun());
         let spot = Spot::of_sun(&sc.camera, &light, 0.5).unwrap();
         let glass = spot.glass(&Lens::new(&sc.camera), 2.0 / w as f32);
-        // A ball far away that looks as large.
         let far = 1e6;
         let LightShape::Sun { dir, angle } = light.shape else { unreachable!() };
         let ball = Scene { lights: vec![Light::new(LightShape::Sphere { c: dir * far, r: angle * far }, V3::ONE)], ..sc.clone() };
@@ -633,21 +599,20 @@ mod tests {
         }
     }
 
-    /// However large a lamp is, the lines of a pixel are spread evenly over it: when an
-    /// edge hides some part of it, they are three times as good as lines anywhere.
     #[test]
     fn lines_are_spread_evenly_over_a_lamp() {
-        let (pixel, lines) = (2.0 / 960.0, RAYS + MORE);
+        let (pixel, lines) = (2.0 / 960.0, MORE * 3);
         for k in 0..24 {
             let r = 0.05 * 1.2f32.powi(k);
             let spot = Spot::of_lamp(&scene(v3(1.0, 1.0, -160.0), r, 2.0), 0, 0.5).unwrap();
+            let loose = spot.spread_loose(pixel);
             let mut wrong = 0.0;
             for seed in 0..100 {
-                let all: Vec<_> = (0..lines as u32).map(|i| spot.spread(seed, i, pixel)).map(|p| ((p[4] * TAU).cos() * p[3].sqrt(), (p[4] * TAU).sin() * p[3].sqrt())).collect();
+                let [.., f0, t0] = evenly(seed, 0);
+                let all: Vec<_> = (0..lines as u32).map(|i| Spot::spread_at(seed, [f0, t0], loose, i, true)).map(|p| ((p[4] * TAU).cos() * p[3].sqrt(), (p[4] * TAU).sin() * p[3].sqrt())).collect();
                 for turn in 0..8 {
                     let (sin, cos) = (turn as f32 * 0.7).sin_cos();
                     let share = all.iter().filter(|(x, y)| x * cos + y * sin < 0.3).count() as f32 / lines as f32;
-                    // A circle's part left of a line .3 radii from its middle.
                     wrong += (share - 0.688).powi(2) / 800.0;
                 }
             }
@@ -655,13 +620,10 @@ mod tests {
         }
     }
 
-    /// Neither light nor its spread is lost where the errors of the lens or
-    /// the pixels are as large as the blur.
     #[test]
     fn lamps_almost_in_focus_are_as_large_and_bright_as_found_ones() {
         let (w, h) = (960, 540);
         let pixel = 2.0 / w as f32;
-        // The second is as small as a pixel.
         for (c, r, fstop, wrong) in [(v3(12.0, 4.0, -125.0), 0.12, 2.8, 0.02), (v3(-9.0, 5.0, -101.0), 0.012, 4.0, 0.2), (v3(1.0, 1.0, -160.0), 0.3, 5.6, 0.02)] {
             let sc = scene(c, r, fstop);
             assert!(Bokeh::new(&sc, None, w).draws(0), "{c:?} should be drawn");
@@ -670,7 +632,6 @@ mod tests {
             let drawn = spot.glass(&lens, pixel);
             let (mx, my) = ((spot.image.x + 1.0) / pixel, h as f32 * 0.5 - spot.image.y / pixel);
             let far = (spot.reach() / pixel) as i32 + 6;
-            // Sum and mean square distance from the middle, by both ways.
             let (mut got, mut want) = ((0.0, 0.0), (0.0, 0.0));
             for (i, j) in (-far..=far).flat_map(|j| (-far..=far).map(move |i| (i, j))) {
                 let (px, py) = ((mx as i32 + i) as f32, (my as i32 + j) as f32);
@@ -679,7 +640,7 @@ mod tests {
                     let (x, y) = (Fx8::splat((px + x) * pixel - 1.0), Fx8::splat((h as f32 * 0.5 - py - y) * pixel));
                     spot.shine(&drawn, &sc.camera, x, y, pixel).share.lane(0).y
                 };
-                let whens = instants(0.0);
+                let whens = instants();
                 let a = whens.iter().map(|w| at(w.at)).sum::<f32>() / whens.len() as f32;
                 let b = found(&sc, w, h, px, py);
                 (got.0, got.1, want.0, want.1) = (got.0 + a, got.1 + a * d2, want.0 + b, want.1 + b * d2);
@@ -690,8 +651,6 @@ mod tests {
         }
     }
 
-    /// Pulling the focus past a lamp changes its disc bit by bit: neither how much
-    /// brighter its middle is than its rim, nor the colour there, ever jumps.
     #[test]
     fn a_disc_never_jumps_on_its_way_out_of_focus() {
         let pixel = 2.0 / 1280.0;
@@ -702,13 +661,10 @@ mod tests {
             let spot = Spot::of_lamp(&sc, 0, 0.5).unwrap().eased(&lens, pixel);
             let glass = spot.glass(&lens, pixel);
             let at = |k: f32| spot.shine(&glass, &sc.camera, Fx8::splat(spot.image.x + k * spot.reach()), Fx8::splat(spot.image.y), pixel).share.lane(0);
-            // Means over the middle and over a ring: what is between the marks of the glass.
             let mean = |from: f32, to: f32| (0..96).map(|i| at(from + (to - from) * (i as f32 + 0.5) / 96.0)).fold(V3::ZERO, |a, b| a + b) / 96.0;
             let (middle, ring, rim) = (mean(-0.3, 0.3), mean(0.6, 0.85), mean(0.9, 1.1));
             [middle.y / ring.y, rim.x / rim.y, rim.z / rim.y]
         };
-        // Discs of 3 to 30 pixels, every one 2 % larger than the last: no step is
-        // unlike the one before it.
         for side in [-1.0, 1.0] {
             let depth = |i: i32| 1.0 / (0.005 - side * 3e-4 * 1.02f32.powi(i));
             let all: Vec<_> = (0..=118).map(|i| shape(depth(i))).collect();
@@ -719,7 +675,6 @@ mod tests {
                 }
             }
         }
-        // Behind the focus the middle is brighter, in front of it the rim.
         assert!(shape(420.0)[0] > 1.1 && shape(150.0)[0] < 0.95, "{:?} {:?}", shape(420.0), shape(150.0));
     }
 
@@ -742,5 +697,121 @@ mod tests {
     fn lamps_in_focus_are_left_to_the_paths() {
         assert!(!Bokeh::new(&scene(v3(0.0, 0.0, -103.0), 1.0, 1.8), None, 960).draws(0));
         assert!(!Bokeh::new(&scene(v3(0.0, 0.0, -400.0), 2.0, 16.0), None, 960).draws(0));
+    }
+
+    #[test]
+    fn locate_and_circular_span_match_shine() {
+        let (w, h) = (960, 540);
+        let pixel = 2.0 / w as f32;
+        for (c, r, fstop) in [(v3(8.0, 3.0, -400.0), 1.5, 1.4), (v3(-160.0, 70.0, -500.0), 2.0, 1.8), (v3(-3.0, 1.0, -45.0), 0.1, 2.0)] {
+            let sc = scene(c, r, fstop);
+            let lens = Lens::new(&sc.camera);
+            let spot = Spot::of_lamp(&sc, 0, 0.5).unwrap().eased(&lens, pixel);
+            let glass = spot.glass(&lens, pixel);
+            let far = spot.bounds(&glass.lens, pixel);
+            for row in spot.rows(w, h, &lens).step_by(3) {
+                let y = h as f32 / w as f32 - (row as f32 + 0.5) * pixel;
+                let span = spot.across(y, &glass, pixel);
+                let x0 = ((spot.image.x - far + 1.0) / pixel).floor().max(0.0) as usize;
+                let x1 = ((spot.image.x + far + 1.0) / pixel).ceil().min(w as f32) as usize;
+                for x in (x0..x1).step_by(LANES) {
+                    let hx = Fx8::from_array(std::array::from_fn(|l| (x + l) as f32 + 0.5)) * pixel - 1.0;
+                    let hy = Fx8::splat(y);
+                    let shone = spot.shine(&glass, &sc.camera, hx, hy, pixel);
+                    let (loc, lit) = spot.locate(&glass, &sc.camera, hx, hy, pixel);
+                    let shone_lit = shone.share.max_comp().gt(Fx8::zero());
+                    assert_eq!(lit.bits(), shone_lit.bits(), "{c:?} row {row} x {x}");
+                    for l in shone_lit.each() {
+                        assert!((loc.x.lane(l) - shone.x.lane(l)).abs() < 1e-6);
+                        assert!((loc.y.lane(l) - shone.y.lane(l)).abs() < 1e-6);
+                        let px = hx.lane(l);
+                        assert!(span.as_ref().is_some_and(|r| px >= r.start - pixel && px <= r.end + pixel), "{c:?} row {row} px {px} not in {span:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sight_prep_matches_sight_to() {
+        let pixel = 2.0 / 960.0;
+        let sc = scene(v3(12.0, -5.0, -300.0), 1.5, 1.8);
+        let lens = Lens::new(&sc.camera);
+        let spot = Spot::of_lamp(&sc, 0, 0.5).unwrap().eased(&lens, pixel);
+        let seen = [Seen { share: V3x8::zero(), x: Fx8::splat(0.35), y: Fx8::splat(-0.42), inside: Fx8::splat(0.2) }];
+        let prep = SightPrep::new(std::slice::from_ref(&spot), pixel);
+        let base_o = prep.origins(&seen, 0);
+        let (sdisc, pbase) = (shared_disc(), points_base());
+        for loose in [0.0, 0.65] {
+            let seed = 0x1234_5678;
+            let [.., f0, t0] = evenly(seed, 0);
+            let gen = PixelGen::new(seed, loose);
+            let mut batch = Vec::new();
+            for shared in [false, true] {
+                for i0 in [0u32, 8, 152, 1016, 1024] {
+                    batch.clear();
+                    prep.push_rays(base_o, gen.samples8(i0, shared, sdisc, pbase), LANES, &mut batch);
+                    for k in 0..LANES {
+                        let i = i0 + k as u32;
+                        let want = spot.sight_to(&seen[0], 0, seed, Some((i, shared, [f0, t0], loose)), pixel);
+                        assert!((batch[k].ray.o - want.ray.o).len() < 1e-4, "simd loose={loose} shared={shared} i={i}");
+                        assert!((batch[k].ray.d - want.ray.d).len() < 1e-5, "simd loose={loose} shared={shared} i={i}");
+                        assert!((batch[k].ray.tmax - want.ray.tmax).abs() < 1e-3);
+                        assert!((batch[k].s - want.s).abs() < 1e-6);
+                        assert_eq!(batch[k].seed, want.seed);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn trail_key_and_film_packet_match_lerp() {
+        let (w, _h) = (960, 540);
+        let pixel = 2.0 / w as f32;
+        let (c0, c1, r) = (v3(-30.0, 2.0, -300.0), v3(30.0, 5.0, -310.0), 1.5);
+        let mut sc = scene(c0, r, 1.8);
+        sc.camera.flaws = 1.0;
+        sc.items[0].xf = [Xf::ID, Xf::translate(c1 - c0)];
+        let lens = Lens::new(&sc.camera);
+        let mut a = Spot::of_lamp(&sc, 0, 0.0).unwrap().eased(&lens, pixel);
+        let mut b = Spot::of_lamp(&sc, 0, 1.0).unwrap().eased(&lens, pixel);
+        (a.light, b.light) = (V3::splat(4.0), V3::splat(5.0));
+        let glass = a.glass(&lens, pixel);
+        let seed = 0x9e37_79b9;
+        let gen = PixelGen::new(seed, 0.0);
+        let (sdisc, pbase) = (shared_disc(), points_base());
+        for t in [0.0f32, 0.27, 0.63, 1.0] {
+            let full = a.lerp_full(&b, t);
+            let seen = Seen { share: V3x8::zero(), x: Fx8::splat(0.25), y: Fx8::splat(-0.3), inside: Fx8::splat(0.4) };
+            let [.., f0, t0] = evenly(seed, 0);
+            let want = full.sight_to(&seen, 0, seed, Some((17, true, [f0, t0], 0.0)), pixel);
+            let mut batch = Vec::new();
+            push_trail_rays((&a, &b), (Fx8::splat(t), Fx8::splat(full.image.s)), (Fx8::splat(0.25), Fx8::splat(-0.3)), gen.samples8(16, true, sdisc, pbase), (pixel, LANES), &mut batch);
+            assert!((batch[1].ray.o - want.ray.o).len() < 1e-3);
+            assert!((batch[1].ray.d - want.ray.d).len() < 1e-4);
+            assert!((batch[1].ray.tmax - want.ray.tmax).abs() < 1e-2);
+            assert_eq!(batch[1].seed, want.seed);
+
+            let hx = Fx8::from_array(std::array::from_fn(|l| full.image.x + (l as f32 - 3.5) * pixel * 4.0));
+            let hy = Fx8::splat(full.image.y);
+            let pkt = FilmPacket::new(&glass, &sc.camera, hx, hy);
+            let (got_light, got_in) = pkt.shine_between(&a, &b, t, &glass, None, pixel);
+            let want_seen = full.shine(&glass, &sc.camera, hx, hy, pixel);
+            assert!((got_light - want_seen.share * V3x8::splat(full.light)).len().most() < 1e-4);
+            assert!((got_in - want_seen.inside).abs().most() < 1e-5);
+        }
+        for (depth, fstop) in [(-400.0, 1.4), (-200.0, 2.8), (-115.0, 4.0)] {
+            let mut sc = scene(v3(0.0, 0.0, depth), 0.1, fstop);
+            sc.camera.flaws = 1.0;
+            let lens = Lens::new(&sc.camera);
+            let g = Spot::of_lamp(&sc, 0, 0.5).unwrap().eased(&lens, pixel).glass(&lens, pixel);
+            if g.flat_ring.is_finite() {
+                for k in 0..32 {
+                    let v = V3x8::splat(V3::splat(g.flat_ring + k as f32 * 0.03));
+                    assert_eq!(g.marks.bent(v, V3x8::one()).lane(0), g.flat_bent);
+                }
+            }
+        }
     }
 }

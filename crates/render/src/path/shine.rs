@@ -49,24 +49,27 @@ impl Tracer<'_> {
     pub(super) fn tilt(&mut self, p: &Paths, m: &Material, arrivals: &[Arrival], slots: &Slots, faces: &mut [Faces]) {
         let Some((sun, _)) = self.shining() else { return };
         let (sun, zero) = (V3x8::splat(sun), Fx8::zero());
+        let smooth = |rough: Fx8| rough.sq().lt(Fx8::splat(SMOOTH));
         let may = |(g, (f, a)): (usize, (&Faces, &Arrival))| {
             let s = surface(m, slots, g);
-            let smooth = |rough: Fx8| rough.sq().lt(Fx8::splat(SMOOTH));
             let turned = (sun - V3x8::load_at(&p.d, &a.idx)).norm().dot(f.n).gt(Fx8::splat(LEAN));
             a.active & p.unmet(&a.idx) & turned & f.ng.dot(sun).gt(zero) & (smooth(s.rough) | s.coat.gt(zero) & smooth(s.coat_rough))
         };
         if !faces.iter().zip(arrivals).enumerate().any(|all| may(all).any()) {
             return;
         }
-        let sides: Vec<[V3x8; 2]> = faces.iter().zip(arrivals).map(|(f, a)| self.pixel(p, &a.idx, f)).collect();
+        // Only packets with smooth active lanes and known neighbours can have non-zero tilt.
+        let active: Vec<usize> = faces.iter().zip(arrivals).enumerate().filter_map(|(g, (_, a))| {
+            let s = surface(m, slots, g);
+            let gloss = a.active & (smooth(s.rough) | s.coat.gt(zero) & smooth(s.coat_rough));
+            (gloss.any() && self.known(p, &a.idx).any()).then_some(g)
+        }).collect();
+        if active.is_empty() { return; }
+        let sides: Vec<[V3x8; 2]> = active.iter().map(|&g| self.pixel(p, &arrivals[g].idx, &faces[g])).collect();
         for k in 0..2 {
-            let mut there: Vec<Faces> = faces.iter().zip(&sides).map(|(f, side)| f.moved(side[k] * SIDE)).collect();
-            if m.drives(Slot::ReliefX) {
-                look_up(&self.r.matter, &mut self.machine, m, &mut there);
-            }
-            for (f, there) in faces.iter_mut().zip(there) {
-                f.tilt[k] = there.n - f.n;
-            }
+            let mut there: Vec<Faces> = active.iter().zip(&sides).map(|(&g, side)| faces[g].moved(side[k] * SIDE)).collect();
+            if m.drives(Slot::ReliefX) { look_up(&self.r.matter, &mut self.machine, m, &mut there); }
+            for (&g, there) in active.iter().zip(there) { faces[g].tilt[k] = there.n - faces[g].n; }
         }
     }
 
@@ -84,6 +87,9 @@ impl Tracer<'_> {
         let image = k.bsdf.glint(V3x8::splat(dir), size, k.tilt());
         let sure = (image.luma() * (PI / FAINT)).min(Fx8::one());
         let asks = may & looks.pdf.gt(Fx8::zero()) & k.q.get1(k.base + dim::LOOK).lt(sure);
+        if !asks.any() {
+            return;
+        }
         let light = (k.beta * image * looks.radiance / (looks.pdf * sure).max(Fx8::splat(1e-30))).to_lanes();
         let o = k.at + k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
         let (o, d, dist) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array());

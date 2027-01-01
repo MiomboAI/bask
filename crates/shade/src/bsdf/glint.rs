@@ -25,11 +25,14 @@ impl Bsdf {
         let zero = Fx8::zero();
         let l = V3x8::new(wi.dot(self.t), wi.dot(self.b), wi.dot(self.n));
         let h = (self.wo + l).norm();
+        let up = h.z.gt(zero) & l.dot(h).gt(zero);
+        if !up.any() {
+            return V3x8::zero();
+        }
         // Facets that send the light on meet it at this cosine.
         let c = self.wo.dot(h).max(Fx8::splat(0.02));
         let wider = self.over_area(tilt) + of_disc(size, self.wo, h, c);
         let lobe = |ax: Fx8, ay: Fx8| lobe(self.wo, l, h, c, [ax, ay], &wider);
-        let up = h.z.gt(zero) & l.dot(h).gt(zero);
         let mut out = V3x8::select(up, self.face.at(c) * self.gain * (lobe(self.ax, self.ay) * self.under), V3x8::zero());
         let coated = up & self.coat.gt(zero);
         if coated.any() {

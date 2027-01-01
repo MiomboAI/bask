@@ -20,6 +20,7 @@ mod parts;
 mod speck;
 mod spot;
 mod sun;
+mod trail;
 mod uneven;
 
 use crate::frame::{Overlay, Settings};
@@ -47,14 +48,18 @@ const BLURRED: f32 = 3.0;
 const INSTANTS: usize = 16;
 const OF_ROW: usize = 4;
 /// Every row shows all of them if the disc gets further than this meanwhile,
-/// pixels, or rows next to each other would show it in different places. For
-/// every pixel that it gets on there is one, up to the most.
+/// pixels, or rows next to each other would show it in different places.
 const STILL: f32 = 2.0;
-const MOST: f32 = 96.0;
+/// Most piecewise-linear segments used to represent a curved moving trail over
+/// one shutter interval, and the midpoint error target in pixels.
+const TRAIL_SEGS: usize = 16;
+const TRAIL_ERR: f32 = 0.05;
+/// Largest ratio of disc blur within one trail piece before splitting so each
+/// piece has an accurate lens glass.
+const BLUR_SPLIT: f32 = 1.25;
 /// Rows of the picture that are drawn together.
 const BAND: usize = 8;
-/// Pixels of discs with something before them that are kept at a time. A lamp that moves
-/// far has a disc of its own for every instant: a hundred of them would fill any memory.
+/// Pixels of discs with something before them that are kept at a time.
 const AT_ONCE: usize = 1 << 24;
 
 /// The things of a scene that are drawn instead of found.
@@ -86,12 +91,12 @@ impl Bokeh {
             return Bokeh::none(scene);
         }
         let (lens, pixel) = (Lens::new(&scene.camera), 2.0 / w as f32);
-        let is_lost = |s: &Spot| s.is_lost(&lens, pixel);
         let mut lamps = vec![];
         let mut lamp = |i: usize, light: u32| {
             let spot = Spot::of_lamp(scene, i, 0.5)?;
             let round = !matches!(scene.lights[light as usize].shape, LightShape::Rect { .. });
-            let (kind, parts) = match is_lost(&spot) {
+            let way = Spot::of_lamp(scene, i, 0.0).zip(Spot::of_lamp(scene, i, 1.0)).map_or(0.0, |(a, b)| a.image.way(&b.image));
+            let (kind, parts) = match spot.is_lost(&lens, pixel, way, round) {
                 true => (Drawn::Lamp, vec![Part::WHOLE]),
                 false if spot.reach() < BLURRED * pixel => return None,
                 false => (Drawn::Large, Part::all(spot.half(), round)?),
@@ -109,7 +114,12 @@ impl Bokeh {
         };
         let drawn: Vec<_> = (0..scene.items.len()).map(kind).collect();
         let specks = (0..drawn.len()).filter(|&i| matches!(drawn[i], Some(Drawn::Speck | Drawn::Glowing))).collect();
-        let sun = sun.filter(|sun| Spot::of_sun(&scene.camera, sun, 0.5).is_some_and(|s| is_lost(&s)));
+        let sun = sun.filter(|sun| {
+            Spot::of_sun(&scene.camera, sun, 0.5).is_some_and(|spot| {
+                let way = Spot::of_sun(&scene.camera, sun, 0.0).zip(Spot::of_sun(&scene.camera, sun, 1.0)).map_or(0.0, |(a, b)| a.image.way(&b.image));
+                spot.is_lost(&lens, pixel, way, true)
+            })
+        });
         Bokeh { sun, lamps, specks, drawn, once: false }
     }
 
@@ -183,8 +193,8 @@ impl Bokeh {
             return vec![];
         }
         let mut over = vec![Overlay::NOTHING; w * h];
-        // What a row shows of a thing that stands still is drawn together.
-        let together: Vec<&[Spot]> = spots.chunk_by(|a, b| a.when.turn.is_some() && b.when.turn == a.when.turn && b.when.rank == a.when.rank + 1).collect();
+        // Still lamps group by row turn; moving trails group all keyframes into one disc.
+        let together: Vec<&[Spot]> = spots.chunk_by(|a, b| a.when.turn == b.when.turn && b.when.rank == a.when.rank + 1).collect();
         let discs: Vec<Disc> = par::map(together.len(), |i| Disc::new(together[i], r, &lens, (w, h)));
         let lamps: Vec<&[Disc]> = discs.chunk_by(|a, b| a.turn().is_some_and(|turn| b.turn() == Some(turn + 1))).collect();
         let kept = |discs: &&[Disc]| if discs.iter().all(|d| d.open) { 0 } else { discs[0].rows.len().pow(2) };
@@ -208,15 +218,58 @@ impl Bokeh {
     /// The lamps and the sun, some times each.
     fn shining(&self, r: &Prepared, set: &Settings) -> Vec<Spot> {
         let mut spots = vec![];
+        let (lens, pixel) = (Lens::new(&r.scene.camera), 2.0 / set.w as f32);
         let mut add = |at: &dyn Fn(f32) -> Option<Spot>, uneven: Uneven, light: &dyn Fn(&Spot) -> V3| {
-            let far = at(0.0).zip(at(1.0)).map_or(0.0, |(a, b)| a.way(&b) * 0.5 * set.w as f32);
-            for when in if self.once { vec![When::ONCE] } else { instants(far) } {
-                let Some(mut spot) = at(when.s) else { continue };
-                (spot.light, spot.seed) = (light(&spot) / when.of as f32, set.seed);
-                (spot.when, spot.uneven) = (when, uneven);
-                if spot.light.luma() > 0.0 {
-                    spots.push(spot);
+            let (s0, s1) = (at(0.0), at(1.0));
+            let far = s0.as_ref().zip(s1.as_ref()).map_or(0.0, |(a, b)| a.way(b) * 0.5 * set.w as f32);
+            if self.once || far <= STILL {
+                for when in if self.once { vec![When::ONCE] } else { instants() } {
+                    let Some(mut spot) = at(when.s) else { continue };
+                    (spot.light, spot.seed) = (light(&spot) / when.of as f32, set.seed);
+                    (spot.when, spot.uneven) = (when, uneven);
+                    if spot.light.luma() > 0.0 {
+                        spots.push(spot);
+                    }
                 }
+                return;
+            }
+            // Moving lamp: build a compact piecewise-linear trail of uniform-time keyframes
+            // whenever the disc stays on one side of focus.
+            if let (Some(a), Some(m), Some(b)) = (s0, at(0.5), s1) {
+                let (ea, em, eb) = (a.clone().eased(&lens, pixel), m.clone().eased(&lens, pixel), b.clone().eased(&lens, pixel));
+                if ea.image.blur.0 * eb.image.blur.0 > 0.0 && ea.image.blur.0 * em.image.blur.0 > 0.0 {
+                    let pos_err = (m.image.x - 0.5 * (a.image.x + b.image.x)).hypot(m.image.y - 0.5 * (a.image.y + b.image.y)) * 0.5 * set.w as f32;
+                    let blur_err = (em.reach() - 0.5 * (ea.reach() + eb.reach())).abs() * 0.5 * set.w as f32;
+                    let segs = ((pos_err.max(blur_err) / TRAIL_ERR).sqrt().ceil() as usize).clamp(1, TRAIL_SEGS);
+                    let ratio = ea.reach().max(em.reach()).max(eb.reach()).max(pixel) / ea.reach().min(em.reach()).min(eb.reach()).max(pixel);
+                    let pieces = if ratio > BLUR_SPLIT { (ratio.ln() / BLUR_SPLIT.ln()).ceil().clamp(1.0, 8.0) as usize } else { 1 };
+                    let per = segs.div_ceil(pieces).max(1);
+                    let mut built = Vec::with_capacity(pieces * (per + 1));
+                    let ok = (0..pieces).all(|p| {
+                        let (p0, p1) = (p as f32 / pieces as f32, (p + 1) as f32 / pieces as f32);
+                        let Some(piece) = (0..=per).map(|k| {
+                            let s = p0 + (p1 - p0) * (k as f32 / per as f32);
+                            let mut spot = at(s)?;
+                            (spot.light, spot.seed, spot.uneven) = (light(&spot), set.seed, uneven);
+                            spot.when = When { s, at: (0.5, 0.5), rank: k, of: per + 1, turn: None };
+                            Some(spot)
+                        }).collect::<Option<Vec<_>>>() else { return false };
+                        if piece.iter().any(|s| s.light.luma() > 0.0) { built.extend(piece); }
+                        true
+                    });
+                    if ok {
+                        spots.extend(built);
+                        return;
+                    }
+                }
+            }
+            // Fallback when a lamp crosses the lens plane or focal plane mid-shutter.
+            let of = (far.ceil() as usize).clamp(INSTANTS, 96);
+            for k in 0..of {
+                let Some(mut spot) = at((k as f32 + 0.5) / of as f32) else { continue };
+                (spot.light, spot.seed, spot.uneven) = (light(&spot) / of as f32, set.seed, uneven);
+                spot.when = When { s: spot.image.s, at: ((k as f32 * 0.754_877_7).fract(), (k as f32 * 0.569_840_3).fract()), rank: 0, of, turn: None };
+                if spot.light.luma() > 0.0 { spots.push(spot); }
             }
         };
         if let Some(sun) = &self.sun {
@@ -271,28 +324,14 @@ impl When {
     const ONCE: When = When { s: 0.5, at: (0.5, 0.5), rank: 0, of: 1, turn: None };
 }
 
-/// Those for a disc that gets so many pixels `far`. All that one row shows are
-/// spread evenly over the exposure and over the pixel.
-fn instants(far: f32) -> Vec<When> {
-    if far <= STILL {
-        let one = |k: usize| {
-            let (turn, rank) = (k / OF_ROW, k % OF_ROW);
-            // Each row has one from every fourth of the exposure and of the pixel. On
-            // the whole none is earlier or further left than another: a row that looks
-            // late in one fourth looks early in the next, or edges would have a comb.
-            let there = |fourth: usize| {
-                let late = if fourth == 1 || fourth == 2 { OF_ROW - 1 - turn } else { turn };
-                (fourth as f32 + (late as f32 + 0.5) / OF_ROW as f32) / 4.0
-            };
-            let (s, x) = (there(rank), there([1, 3, 0, 2][rank]));
-            When { s, at: (x, [0.375, 0.875, 0.125, 0.625][(turn + rank) % 4]), rank, of: OF_ROW, turn: Some(turn) }
-        };
-        return (0..INSTANTS).map(one).collect();
-    }
-    let of = far.ceil().clamp(INSTANTS as f32, MOST) as usize;
-    // Points of a grid that is turned so that none are in line.
-    let one = |k: usize| When { s: (k as f32 + 0.5) / of as f32, at: ((k as f32 * 0.754_877_7).fract(), (k as f32 * 0.569_840_3).fract()), rank: k, of, turn: None };
-    (0..of).map(one).collect()
+/// Instants for a disc that stands still (`far <= STILL`), spread evenly over the
+/// exposure and over the pixel so neighbouring rows do not comb.
+fn instants() -> Vec<When> {
+    (0..INSTANTS).map(|k| {
+        let (turn, rank) = (k / OF_ROW, k % OF_ROW);
+        let there = |fourth: usize| (fourth as f32 + (if fourth == 1 || fourth == 2 { OF_ROW - 1 - turn } else { turn } as f32 + 0.5) / OF_ROW as f32) / 4.0;
+        When { s: there(rank), at: (there([1, 3, 0, 2][rank]), [0.375, 0.875, 0.125, 0.625][(turn + rank) % 4]), rank, of: OF_ROW, turn: Some(turn) }
+    }).collect()
 }
 
 /// Share of the light that air and haze let through to `eye` over `dist` cm.
