@@ -1,273 +1,8 @@
-//! Building the tree.
-//!
-//! First a binary tree is split down to single primitives by the surface area
-//! heuristic. Then every part of it learns the cheapest way to hang under a
-//! wide node: as one child or as several, primitives gathered in leaves or not
-//! (Ylitie, Karras and Laine 2017).
+//! Building an 8-wide BVH from primitive boxes or an indexed generator.
 
+use super::bin::{centroid_bounds, children, hang, is_valid_box, split, Box8, Inner, Part, Prim, LOST};
 use super::{Bvh8, Node, LEAF, WIDE};
-use em_base::{par, v3, Aabb, Fx8};
-use std::array::from_fn;
-
-/// What a ray spends on a leaf it reaches, against what it spends on a node.
-const LEAF_COST: f32 = 1.3;
-const BINS: usize = 16;
-/// Up to so many primitives every split is tried.
-const FEW: usize = 8;
-/// A smaller part than this of all costs may be lost when they are added up.
-const LOST: f32 = 1e-5;
-
-/// A box in one register: its lower ends with the other sign and its upper
-/// ones, so that of two boxes the larger numbers make the one around both. The
-/// lane behind the lower ends carries the number of a primitive.
-#[derive(Copy, Clone)]
-struct Slab(Fx8);
-
-/// Makes any such number one that costs no more to reckon with than others.
-const ORDINARY: u32 = 1 << 30;
-
-impl Slab {
-    fn new(b: &Aabb, id: u32) -> Slab {
-        Slab(Fx8::from_array([-b.lo.x, -b.lo.y, -b.lo.z, f32::from_bits(id | ORDINARY), b.hi.x, b.hi.y, b.hi.z, 0.0]))
-    }
-
-    #[inline(always)]
-    fn none() -> Slab {
-        Slab(Fx8::splat(f32::NEG_INFINITY))
-    }
-
-    #[inline(always)]
-    fn with(self, o: Slab) -> Slab {
-        Slab(self.0.max(o.0))
-    }
-
-    fn id(self) -> u32 {
-        self.0.to_array()[3].to_bits() & !ORDINARY
-    }
-
-    fn aabb(self) -> Aabb {
-        let e = self.0.to_array();
-        Aabb::new(v3(-e[0], -e[1], -e[2]), v3(e[4], e[5], e[6]))
-    }
-
-    #[inline(always)]
-    fn half_area(self) -> f32 {
-        let e = self.0.to_array();
-        let (x, y, z) = (e[4] + e[0], e[5] + e[1], e[6] + e[2]);
-        if x < 0.0 { 0.0 } else { x * y + y * z + z * x }
-    }
-
-    /// Its middle, as a box without size.
-    #[inline(always)]
-    fn middle(self) -> Slab {
-        Slab((self.0 - self.0.turned(4)) * 0.5)
-    }
-}
-
-/// Part of the binary tree.
-#[derive(Copy, Clone)]
-struct Tree {
-    b: Aabb,
-    /// The primitives in it.
-    start: u32,
-    n: u32,
-    /// Where its halves are kept, if it has any.
-    halves: [u32; 2],
-    /// Best as a leaf, if it is to be a single child.
-    leaf: bool,
-    /// Least cost if it takes up to `i + 1` children of a wide node, and how
-    /// many of them its first half gets. 0: one child less does as well.
-    cost: [f32; WIDE],
-    first: [u8; WIDE],
-}
-
-impl Tree {
-    fn single(p: Slab, start: u32) -> Tree {
-        let b = p.aabb();
-        Tree { b, start, n: 1, halves: [0; 2], leaf: true, cost: [b.half_area() * LEAF_COST; WIDE], first: [0; WIDE] }
-    }
-
-    fn join(l: &Tree, r: &Tree, halves: [u32; 2], leaf_max: usize) -> Tree {
-        let (b, n) = (l.b.union(&r.b), l.n + r.n);
-        // Cheapest way for the halves to share `i + 1` children.
-        let share = |i: usize| {
-            let by = |k: usize| (l.cost[k - 1] + r.cost[i - k], k as u8);
-            (1..=i).map(by).fold((f32::INFINITY, 0), |a, b| if b.0 < a.0 { b } else { a })
-        };
-        let most = WIDE.min(n as usize);
-        let all = share(most - 1);
-        let whole = if n as usize <= leaf_max { b.half_area() * LEAF_COST } else { f32::INFINITY };
-        let mut cost = [whole.min(b.half_area() + all.0); WIDE];
-        let mut first = [0; WIDE];
-        for i in 1..WIDE {
-            let s = if i + 1 < most { share(i) } else { all };
-            (cost[i], first[i]) = if s.0 < cost[i - 1] { s } else { (cost[i - 1], 0) };
-        }
-        first[0] = all.1;
-        Tree { b, start: l.start, n, halves, leaf: whole <= cost[0], cost, first }
-    }
-}
-
-/// The binary tree with all its parts. There is one fewer of those that have
-/// halves than there are primitives: the one that is cut before primitive `k`
-/// is kept at `k - 1`.
-struct Binary<'a> {
-    prims: &'a [Slab],
-    parts: &'a [Tree],
-}
-
-impl Binary<'_> {
-    fn part(&self, k: u32) -> Tree {
-        let at = k & !LEAF;
-        if k & LEAF != 0 { Tree::single(self.prims[at as usize], at) } else { self.parts[at as usize] }
-    }
-
-    /// The parts that become children of a wide node when `t` may take up to
-    /// `i + 1` of them.
-    fn hang(&self, t: Tree, mut i: usize, out: &mut Vec<Tree>) {
-        while i > 0 && t.first[i] == 0 {
-            i -= 1;
-        }
-        if t.n > 1 && i > 0 {
-            let k = t.first[i] as usize;
-            self.hang(self.part(t.halves[0]), k - 1, out);
-            self.hang(self.part(t.halves[1]), i - k, out);
-        } else {
-            out.push(t);
-        }
-    }
-}
-
-/// The tree over `prims`, the first of which is number `start` of all and whose
-/// middles lie in `middles`, and where it is kept. `parts` takes those that it
-/// is made of.
-fn split(prims: &mut [Slab], middles: Slab, parts: &mut [Tree], start: usize, leaf_max: usize, depth: u32) -> (Tree, u32) {
-    let (mid, [first, last]) = match prims.len() {
-        1 => return (Tree::single(prims[0], start as u32), LEAF | start as u32),
-        2 => (1, [middles; 2]),
-        3..=FEW => (try_all(prims, leaf_max), [middles; 2]),
-        _ => bin(prims, middles, leaf_max),
-    };
-    let ((l, r), (below, above)) = (prims.split_at_mut(mid), parts.split_at_mut(mid));
-    let (below, own) = below.split_at_mut(mid - 1);
-    let left = |l: &mut [Slab], below: &mut [Tree]| split(l, first, below, start, leaf_max, depth + 1);
-    let right = |r: &mut [Slab], above: &mut [Tree]| split(r, last, above, start + mid, leaf_max, depth + 1);
-    let ((a, i), (b, k)) = if l.len() + r.len() > 4096 && depth < 6 {
-        par::join(|| left(l, below), || right(r, above))
-    } else {
-        (left(l, below), right(r, above))
-    };
-    own[0] = Tree::join(&a, &b, [i, k], leaf_max);
-    (own[0], (start + mid - 1) as u32)
-}
-
-/// What `n` primitives in `b` will cost, with leaves as full as they can be:
-/// a cut that fills them spares tests.
-#[inline(always)]
-fn cost(b: Slab, n: usize, leaf_max: usize) -> f32 {
-    b.half_area() * (n as u32).div_ceil(leaf_max as u32) as f32
-}
-
-/// Order a few primitives so that the best place to cut lies where returned.
-fn try_all(prims: &mut [Slab], leaf_max: usize) -> usize {
-    let n = prims.len();
-    let mut some = [Slab::none(); FEW];
-    some[..n].copy_from_slice(prims);
-    let middles = some.map(|p| p.middle().0.to_array());
-    let mut order: [usize; FEW] = from_fn(|i| i);
-    let sort = |order: &mut [usize], axis: usize| {
-        for i in 1..n {
-            let (this, mut k) = (order[i], i);
-            while k > 0 && middles[this][axis + 4].total_cmp(&middles[order[k - 1]][axis + 4]).is_lt() {
-                order[k] = order[k - 1];
-                k -= 1;
-            }
-            order[k] = this;
-        }
-    };
-    let mut best = (f32::INFINITY, 0, n / 2);
-    for axis in 0..3 {
-        sort(&mut order, axis);
-        let mut right = [0.0; FEW];
-        let mut b = Slab::none();
-        for i in (1..n).rev() {
-            b = b.with(some[order[i]]);
-            right[i] = cost(b, n - i, leaf_max);
-        }
-        b = Slab::none();
-        for i in 1..n {
-            b = b.with(some[order[i - 1]]);
-            let cost = cost(b, i, leaf_max) + right[i];
-            if cost < best.0 {
-                best = (cost, axis, i);
-            }
-        }
-    }
-    if best.1 != 2 {
-        sort(&mut order, best.1);
-    }
-    prims.iter_mut().zip(order).for_each(|(p, i)| *p = some[i]);
-    best.2
-}
-
-/// Cut many primitives, whose middles lie in `middles`, at one of a few evenly
-/// spaced places. Tells where the middles of both halves lie.
-fn bin(prims: &mut [Slab], middles: Slab, leaf_max: usize) -> (usize, [Slab; 2]) {
-    let n = prims.len();
-    let (lo, ext) = (middles.aabb().lo, middles.aabb().size());
-    let k: [f32; 3] = from_fn(|a| if ext[a] <= 1e-12 { 0.0 } else { BINS as f32 * 0.9999 / ext[a] });
-    let from = Fx8::from_array([0.0, 0.0, 0.0, 0.0, lo.x, lo.y, lo.z, 0.0]);
-    let scale = Fx8::from_array([0.0, 0.0, 0.0, 0.0, k[0], k[1], k[2], 0.0]);
-    // Which bin it falls into on each axis.
-    let place = |middle: Slab| -> [usize; 3] {
-        let i = ((middle.0 - from) * scale).to_int().to_array();
-        [i[4], i[5], i[6]].map(|i| i as usize % BINS)
-    };
-    let mut bins = [[(Slab::none(), 0u32); BINS]; 3];
-    for p in prims.iter() {
-        for (bin, i) in bins.iter_mut().zip(place(p.middle())) {
-            bin[i] = (bin[i].0.with(*p), bin[i].1 + 1);
-        }
-    }
-    let mut best = (f32::INFINITY, 0usize, 0usize);
-    for axis in (0..3).filter(|&a| k[a] > 0.0) {
-        // A cut behind an empty bin is no other than the one before it.
-        let mut right = [0.0f32; BINS];
-        let (mut acc, mut cnt) = (Slab::none(), 0);
-        for (i, (b, some)) in bins[axis].iter().enumerate().skip(1).rev().filter(|(_, b)| b.1 > 0) {
-            acc = acc.with(*b);
-            cnt += *some as usize;
-            right[i] = cost(acc, cnt, leaf_max);
-        }
-        for i in (1..BINS - 1).rev().filter(|&i| bins[axis][i].1 == 0) {
-            right[i] = right[i + 1];
-        }
-        let (mut acc, mut cnt) = (Slab::none(), 0);
-        for (i, (b, some)) in bins[axis].iter().enumerate().take(BINS - 1).filter(|(_, b)| b.1 > 0) {
-            acc = acc.with(*b);
-            cnt += *some as usize;
-            let c = cost(acc, cnt, leaf_max) + right[i + 1];
-            if cnt < n && c < best.0 {
-                best = (c, axis, i);
-            }
-        }
-    }
-    if best.0.is_infinite() {
-        return (n / 2, [middles; 2]); // all of them coincide
-    }
-    let (_, axis, cut) = best;
-    let (mut m, mut halves) = (0, [Slab::none(); 2]);
-    for i in 0..n {
-        let middle = prims[i].middle();
-        let above = place(middle)[axis] > cut;
-        halves[above as usize] = halves[above as usize].with(middle);
-        if !above {
-            prims.swap(i, m);
-            m += 1;
-        }
-    }
-    (m, halves)
-}
+use em_base::{par, v3, Aabb};
 
 impl Node {
     /// Without children: their boxes are turned inside out.
@@ -294,24 +29,82 @@ impl Bvh8 {
     /// Build over `boxes`. `leaf_max` is how many primitives one leaf test
     /// handles; `pack` turns a leaf's primitive ids into its payload (31 bits).
     pub fn build(boxes: &[Aabb], leaf_max: usize, mut pack: impl FnMut(&[u32]) -> u32) -> Bvh8 {
-        let prims = boxes.iter().enumerate().filter(|(_, b)| !b.is_empty());
-        let mut prims: Vec<Slab> = prims.map(|(i, b)| Slab::new(b, i as u32)).collect();
+        let mut prims: Vec<Prim> = Vec::with_capacity(boxes.len());
+        let mut cb = Box8::empty();
+        for (i, &b) in boxes.iter().enumerate() {
+            if is_valid_box(&b) {
+                cb = cb.grow_point(b.lo + b.hi);
+                prims.push(Prim::new(&b, i as u32));
+            }
+        }
+        Bvh8::build_prims(prims, cb, leaf_max, &mut pack)
+    }
+
+    /// Build directly from an indexed box generator without a temporary slice
+    /// of boxes, populating primitives and centroid bounds in parallel.
+    pub(crate) fn build_from(n: usize, box_of: impl Fn(usize) -> Aabb + Sync, leaf_max: usize, mut pack: impl FnMut(&[u32]) -> u32) -> Bvh8 {
+        if n == 0 {
+            return Bvh8::default();
+        }
+        const BATCH: usize = 4096;
+        let mut prims = vec![Prim::ZERO; n];
+        let summary = std::sync::Mutex::new((Box8::empty(), false));
+        par::chunks_mut(&mut prims, BATCH, |chunk, slice| {
+            let base = chunk * BATCH;
+            let mut cb = Box8::empty();
+            let mut any_empty = false;
+            for (k, dst) in slice.iter_mut().enumerate() {
+                let i = base + k;
+                let b = box_of(i);
+                if is_valid_box(&b) {
+                    cb = cb.grow_point(b.lo + b.hi);
+                } else {
+                    any_empty = true;
+                }
+                *dst = Prim::new(&b, i as u32);
+            }
+            let mut g = summary.lock().unwrap();
+            g.0 = g.0.union(cb);
+            g.1 |= any_empty;
+        });
+        let (mut cb, any_empty) = summary.into_inner().unwrap();
+        if any_empty {
+            prims.retain(|p| p.is_valid());
+            cb = centroid_bounds(&prims);
+        }
+        Bvh8::build_prims(prims, cb, leaf_max, &mut pack)
+    }
+
+    fn build_prims(mut prims: Vec<Prim>, cb: Box8, leaf_max: usize, pack: &mut dyn FnMut(&[u32]) -> u32) -> Bvh8 {
         if prims.is_empty() {
             return Bvh8::default();
         }
-        let mut parts = vec![Tree::single(prims[0], 0); prims.len() - 1];
-        let middles = prims.iter().fold(Slab::none(), |all, p| all.with(p.middle()));
-        let tree = split(&mut prims, middles, &mut parts, 0, leaf_max, 0).0;
-        let ids: Vec<u32> = prims.iter().map(|p| p.id()).collect();
-        let mut out = Bvh8 { nodes: Vec::with_capacity(boxes.len() / 4 + 1), bounds: tree.b };
-        let all = Binary { prims: &prims, parts: &parts };
-        out.widen(&all, tree, &mut |t| pack(&ids[t.start as usize..(t.start + t.n) as usize]));
+        // Stopping binary splits at `leaf_max` keeps wide leaves full instead of
+        // splitting them into half-empty packets, skipping most inner nodes.
+        let stop = leaf_max.max(1);
+        let cap = if prims.len() <= stop {
+            0
+        } else if stop <= 1 {
+            prims.len() - 1
+        } else {
+            prims.len() / (stop / 2).max(1) + 16
+        };
+        let mut arena = Vec::with_capacity(cap);
+        let (bounds, _) = split(&mut prims, cb, 0, leaf_max, stop, 0, &mut arena);
+        let root = if arena.is_empty() { Part::Leaf(0, prims.len() as u32) } else { Part::Inner(arena.len() as u32 - 1) };
+        let mut out = Bvh8 { nodes: Vec::with_capacity(prims.len() / (stop * 3) + 8), bounds: bounds.to_aabb() };
+        out.widen(&arena, &prims, root, stop as u32, pack);
         out
     }
 
     /// The same tree around primitives that have moved: `leaf` tells the box
     /// of a payload. It stays a good tree while neighbours stay neighbours.
     pub fn refit(&self, leaf: impl Fn(u32) -> Aabb) -> Bvh8 {
+        self.refit_dyn(&leaf)
+    }
+
+    #[inline(never)]
+    fn refit_dyn(&self, leaf: &dyn Fn(u32) -> Aabb) -> Bvh8 {
         let mut nodes = self.nodes.clone();
         let mut around = vec![Aabb::EMPTY; nodes.len()];
         // Nodes come before what hangs below them.
@@ -353,21 +146,59 @@ impl Bvh8 {
         least.len() < 2 || least.len() <= WIDE && least[1] > all * LOST
     }
 
-    /// Add the wide node that stands for `tree`, and all below it.
-    fn widen(&mut self, all: &Binary, tree: Tree, pack: &mut dyn FnMut(&Tree) -> u32) -> u32 {
-        let mut kids = Vec::with_capacity(WIDE);
-        if tree.n > 1 && !tree.leaf {
-            let k = tree.first[0] as usize;
-            all.hang(all.part(tree.halves[0]), k - 1, &mut kids);
-            all.hang(all.part(tree.halves[1]), WIDE - 1 - k, &mut kids);
-        } else {
-            kids.push(tree);
+    /// Add the wide node that stands for `part`, and all below it.
+    fn widen(&mut self, arena: &[Inner], prims: &[Prim], part: Part, stop: u32, pack: &mut dyn FnMut(&[u32]) -> u32) -> u32 {
+        let mut kids = [Part::Leaf(0, 0); WIDE];
+        let mut count = 0;
+        match part {
+            Part::Inner(idx) if !arena[idx as usize].is_leaf() => {
+                let node = &arena[idx as usize];
+                let k = node.first[0] as usize;
+                let (l, r) = children(idx, node, stop);
+                hang(arena, l, k - 1, stop, &mut kids, &mut count);
+                hang(arena, r, WIDE - 1 - k, stop, &mut kids, &mut count);
+            }
+            _ => {
+                kids[0] = part;
+                count = 1;
+            }
         }
         let at = self.nodes.len();
         self.nodes.push(Node::EMPTY);
-        for (i, t) in kids.into_iter().enumerate() {
-            let c = if t.leaf { LEAF | pack(&t) } else { self.widen(all, t, pack) };
-            self.nodes[at].set(i, &t.b);
+        for i in 0..count {
+            let t = kids[i];
+            let (c, b) = if t.is_leaf(arena) {
+                let (start, len, known) = match t {
+                    Part::Leaf(s, n) => (s as usize, n as usize, None),
+                    Part::Inner(idx) => {
+                        let node = &arena[idx as usize];
+                        (node.start as usize, node.count() as usize, Some(node.b))
+                    }
+                };
+                let slice = &prims[start..start + len];
+                let b = known.unwrap_or_else(|| {
+                    let mut acc = slice[0].box8();
+                    for p in &slice[1..] {
+                        acc = acc.union(p.box8());
+                    }
+                    acc.to_aabb()
+                });
+                let payload = LEAF | if slice.len() <= WIDE {
+                    let mut buf = [0u32; WIDE];
+                    for (dst, p) in buf.iter_mut().zip(slice) {
+                        *dst = p.id();
+                    }
+                    pack(&buf[..slice.len()])
+                } else {
+                    let buf: Vec<u32> = slice.iter().map(|p| p.id()).collect();
+                    pack(&buf)
+                };
+                (payload, b)
+            } else {
+                let Part::Inner(idx) = t else { unreachable!() };
+                (self.widen(arena, prims, t, stop, pack), arena[idx as usize].b)
+            };
+            self.nodes[at].set(i, &b);
             self.nodes[at].child[i] = c;
         }
         at as u32
@@ -404,5 +235,68 @@ mod tests {
         let mut seen = 0;
         assert!(!Bvh8::is_flat((0..100).map(|_| [1.0; 2]).inspect(|_| seen += 1)));
         assert_eq!(seen, WIDE + 1, "it looks at no more of them than it has to");
+    }
+
+    #[test]
+    fn arena_handles_edge_counts_and_coincident_boxes() {
+        let mut rng = Rng::new(19);
+        for n in [0, 1, 2, 3, 7, 8, 9, 17, 257] {
+            let boxes: Vec<Aabb> = (0..n)
+                .map(|_| {
+                    let c = v3(rng.range(-10.0, 10.0), rng.range(-10.0, 10.0), rng.range(-10.0, 10.0));
+                    Aabb::new(c - v3(0.2, 0.2, 0.2), c + v3(0.2, 0.2, 0.2))
+                })
+                .collect();
+            for leaf_max in [1, 8, 12] {
+                let mut seen = vec![false; n];
+                let mut leaves = 0u32;
+                let bvh = Bvh8::build(&boxes, leaf_max, |ids| {
+                    assert!(!ids.is_empty() && ids.len() <= leaf_max);
+                    for &id in ids {
+                        assert!(!seen[id as usize]);
+                        seen[id as usize] = true;
+                    }
+                    leaves += 1;
+                    leaves - 1
+                });
+                assert!(seen.iter().all(|&s| s));
+                if n > 0 {
+                    assert!(bvh.cost().is_finite());
+                }
+            }
+        }
+        // Coincident centroids must still split cleanly.
+        let same = vec![Aabb::new(v3(-1.0, -1.0, -1.0), v3(1.0, 1.0, 1.0)); 64];
+        let mut count = 0usize;
+        let _ = Bvh8::build(&same, 8, |ids| {
+            count += ids.len();
+            0
+        });
+        assert_eq!(count, 64);
+
+        // `build_from` matches `build` cost and skips empty boxes.
+        let mut mixed: Vec<Aabb> = (0..120)
+            .map(|i| {
+                if i % 11 == 0 {
+                    Aabb::EMPTY
+                } else {
+                    let c = v3(rng.range(-5.0, 5.0), rng.range(-5.0, 5.0), rng.range(-5.0, 5.0));
+                    Aabb::new(c - v3(0.3, 0.3, 0.3), c + v3(0.3, 0.3, 0.3))
+                }
+            })
+            .collect();
+        mixed.push(Aabb::EMPTY);
+        let mut leaves_a = 0u32;
+        let a = Bvh8::build(&mixed, 8, |_| {
+            leaves_a += 1;
+            leaves_a - 1
+        });
+        let mut leaves_b = 0u32;
+        let b = Bvh8::build_from(mixed.len(), |i| mixed[i], 8, |_| {
+            leaves_b += 1;
+            leaves_b - 1
+        });
+        assert_eq!(leaves_a, leaves_b);
+        assert!((a.cost() - b.cost()).abs() < 1e-5, "{} vs {}", a.cost(), b.cost());
     }
 }

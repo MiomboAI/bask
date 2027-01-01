@@ -3,6 +3,7 @@
 //! The same tree indexes triangles inside a shape and shapes inside a world;
 //! a leaf is just a `u32` payload handed to the caller's test.
 
+mod bin;
 mod build;
 mod bundle;
 mod lines;

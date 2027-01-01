@@ -35,16 +35,25 @@ impl Moving {
     /// moment.
     pub fn new(things: &[(u32, [Aabb; 2])]) -> Moving {
         // What goes together is together at any time.
-        let half: Vec<Aabb> = things.iter().map(|(_, [a, b])| Aabb::new(a.lo.mix(b.lo, 0.5), a.hi.mix(b.hi, 0.5))).collect();
-        let tree = Bvh8::build(&half, 1, |k| k[0]);
+        let tree = Bvh8::build_from(
+            things.len(),
+            |i| {
+                let [a, b] = things[i].1;
+                Aabb::new(a.lo.mix(b.lo, 0.5), a.hi.mix(b.hi, 0.5))
+            },
+            1,
+            |k| k[0],
+        );
         let [mut open, close] = [0, 1].map(|end| {
             let mut t = tree.refit(|k| things[k as usize].1[end]);
             t.nodes.iter_mut().flat_map(|n| n.b.as_flattened_mut()).for_each(|v| *v = v.clamp(-FAR, FAR));
             t
         });
         for n in &mut open.nodes {
-            for i in (0..WIDE).filter(|&i| n.child[i] & LEAF != 0 && !n.child_box(i).is_empty()).collect::<Vec<_>>() {
-                n.child[i] = LEAF | things[(n.child[i] & !LEAF) as usize].0;
+            for i in 0..WIDE {
+                if n.child[i] & LEAF != 0 && !n.child_box(i).is_empty() {
+                    n.child[i] = LEAF | things[(n.child[i] & !LEAF) as usize].0;
+                }
             }
         }
         let nodes = open

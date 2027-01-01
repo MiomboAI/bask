@@ -9,7 +9,7 @@ use crate::mesh::Mesh;
 use crate::plain::Plain;
 use crate::Spring;
 use em_base::simd::fetch;
-use em_base::{par, Aabb, Fx8, Mx8, Xf, Xf8, LANES, V3, V3x8};
+use em_base::{par, v3, Aabb, Fx8, Mx8, Xf, Xf8, LANES, V3, V3x8};
 use std::sync::{Arc, Mutex, OnceLock};
 
 mod fan;
@@ -131,22 +131,65 @@ fn batched<T: Send + Clone>(n: usize, blank: T, f: impl Fn(usize) -> T + Sync) -
     all
 }
 
-/// All of a triangle while the shutter is open.
-fn around(mesh: &Mesh, t: usize) -> Aabb {
-    let mut b = Aabb::EMPTY;
-    mesh.corners(t, 0.0).into_iter().for_each(|p| b.grow(p));
-    if !mesh.motion.is_empty() {
-        mesh.corners(t, 1.0).into_iter().for_each(|p| b.grow(p));
+/// Bounds of a static triangle without NaN-preserving branches.
+#[inline(always)]
+fn around_static(mesh: &Mesh, t: usize) -> Aabb {
+    let [i0, i1, i2] = mesh.tri[t];
+    let (a, b, c) = (mesh.p[i0 as usize], mesh.p[i1 as usize], mesh.p[i2 as usize]);
+    let lo = |x: f32, y: f32| if x < y { x } else { y };
+    let hi = |x: f32, y: f32| if x > y { x } else { y };
+    Aabb {
+        lo: v3(lo(lo(a.x, b.x), c.x), lo(lo(a.y, b.y), c.y), lo(lo(a.z, b.z), c.z)),
+        hi: v3(hi(hi(a.x, b.x), c.x), hi(hi(a.y, b.y), c.y), hi(hi(a.z, b.z), c.z)),
     }
-    b
 }
 
-/// Triangles `id` of a mesh side by side at shutter time `s`: the first corner
+/// Bounds of a deforming triangle over the shutter interval.
+#[inline(always)]
+fn around_moving(mesh: &Mesh, t: usize) -> Aabb {
+    let [i0, i1, i2] = mesh.tri[t].map(|i| i as usize);
+    let (a, b, c) = (mesh.p[i0], mesh.p[i1], mesh.p[i2]);
+    let pts = [b, c, a + mesh.motion[i0], b + mesh.motion[i1], c + mesh.motion[i2]];
+    let (mut lo, mut hi) = (a, a);
+    for p in pts {
+        lo = v3(if p.x < lo.x { p.x } else { lo.x }, if p.y < lo.y { p.y } else { lo.y }, if p.z < lo.z { p.z } else { lo.z });
+        hi = v3(if p.x > hi.x { p.x } else { hi.x }, if p.y > hi.y { p.y } else { hi.y }, if p.z > hi.z { p.z } else { hi.z });
+    }
+    Aabb { lo, hi }
+}
+
+/// All of a triangle while the shutter is open.
+fn around(mesh: &Mesh, t: usize) -> Aabb {
+    if mesh.motion.is_empty() { around_static(mesh, t) } else { around_moving(mesh, t) }
+}
+
+/// Triangles `id` of a mesh side by side at shutter time 0: the first corner
 /// and both edges of each.
-fn packet(mesh: &Mesh, id: &[u32; 8], s: f32) -> [V3x8; 3] {
+#[inline(always)]
+fn packet0(mesh: &Mesh, id: &[u32; 8]) -> [V3x8; 3] {
     let q = id.map(|t| {
-        let [a, b, c] = if t == VACANT { [V3::ZERO; 3] } else { mesh.corners(t as usize, s) };
-        [a, b - a, c - a]
+        if t == VACANT {
+            [V3::ZERO; 3]
+        } else {
+            let [i0, i1, i2] = mesh.tri[t as usize];
+            let (a, b, c) = (mesh.p[i0 as usize], mesh.p[i1 as usize], mesh.p[i2 as usize]);
+            [a, b - a, c - a]
+        }
+    });
+    [0, 1, 2].map(|k| V3x8::from_lanes(|i| q[i][k]))
+}
+
+/// Motion deltas `(dv0, de1, de2)` of triangles `id` directly from `mesh.motion`.
+#[inline(always)]
+fn packet_motion(mesh: &Mesh, id: &[u32; 8]) -> [V3x8; 3] {
+    let q = id.map(|t| {
+        if t == VACANT {
+            [V3::ZERO; 3]
+        } else {
+            let [i0, i1, i2] = mesh.tri[t as usize];
+            let (ma, mb, mc) = (mesh.motion[i0 as usize], mesh.motion[i1 as usize], mesh.motion[i2 as usize]);
+            [ma, mb - ma, mc - ma]
+        }
     });
     [0, 1, 2].map(|k| V3x8::from_lanes(|i| q[i][k]))
 }
@@ -175,11 +218,9 @@ impl Index {
 
     fn filled(mesh: &Mesh, ids: Vec<[u32; 8]>, bvh: Bvh8) -> Index {
         let nowhere = [V3x8::zero(); 3];
-        let tris = batched(ids.len(), Tri8::of(nowhere, [VACANT; 8]), |k| Tri8::of(packet(mesh, &ids[k], 0.0), ids[k]));
-        let moves = batched(if mesh.motion.is_empty() { 0 } else { ids.len() }, nowhere, |k| {
-            let (Tri8 { v0, e1, e2, .. }, end) = (&tris[k], packet(mesh, &ids[k], 1.0));
-            [end[0] - *v0, end[1] - *e1, end[2] - *e2]
-        });
+        // Zeroed placeholder avoids dirtying pages before the parallel fill.
+        let tris = batched(ids.len(), Tri8::of(nowhere, [0; 8]), |k| Tri8::of(packet0(mesh, &ids[k]), ids[k]));
+        let moves = batched(if mesh.motion.is_empty() { 0 } else { ids.len() }, nowhere, |k| packet_motion(mesh, &ids[k]));
         Index { vertices: vertices(mesh), tris, moves, parts: Parts::new(&bvh), bvh }
     }
 
@@ -721,15 +762,25 @@ impl World {
         // What has no surface is nowhere, and has no bounds to sort it by.
         let there = |i: &Placed| !i.apart && !i.shape.mesh.tri.is_empty();
         let there: Vec<u32> = (0..items.len() as u32).filter(|&i| there(&items[i as usize])).collect();
-        // Shapes that have moved still have to come by their trees, each of them once: whoever
-        // asks for a tree that another thread is making can only wait.
-        let mut moved: Vec<&Shape> = there.iter().map(|&i| &*items[i as usize].shape).filter(|s| s.has_moved()).collect();
-        moved.sort_unstable_by_key(|s| *s as *const Shape);
-        moved.dedup_by(|a, b| std::ptr::eq(*a, *b));
-        par::for_each(moved.len(), |k| { moved[k].index(); });
+        // Build unique unindexed shapes side by side so `way()` and `hot`
+        // never contend on `OnceLock`; static shapes go before moved ones.
+        let mut unindexed: Vec<&Shape> = items
+            .iter()
+            .filter(|i| !i.shape.mesh.tri.is_empty())
+            .map(|i| &*i.shape)
+            .filter(|s| s.index.get().is_none())
+            .collect();
+        unindexed.sort_unstable_by_key(|s| *s as *const Shape);
+        unindexed.dedup_by(|a, b| std::ptr::eq(*a, *b));
+        let (moved, fresh): (Vec<&Shape>, Vec<&Shape>) = unindexed.into_iter().partition(|s| s.has_moved());
+        par::for_each(fresh.len(), |k| {
+            fresh[k].index();
+        });
+        par::for_each(moved.len(), |k| {
+            moved[k].index();
+        });
         let ways = batched(there.len(), (0, [Aabb::EMPTY; 2]), |k| (there[k], items[there[k] as usize].way()));
         let (moving, still): (Vec<_>, Vec<_>) = ways.into_iter().partition(|(_, way)| leaves(way));
-        let boxes: Vec<Aabb> = still.iter().map(|(_, [open, close])| open.union(close)).collect();
         let has_no_shadow = still.iter().any(|&(i, _)| items[i as usize].no_shadow);
         // Build a tightened, largest-occluder-first shadow tree when shadowless
         // items need filtering or the top-level tree is small enough to fit in
@@ -737,17 +788,17 @@ impl World {
         let shadow_still = if has_no_shadow {
             let casters: Vec<(u32, Aabb)> = still
                 .iter()
-                .zip(&boxes)
-                .filter(|(&(i, _), _)| !items[i as usize].no_shadow)
-                .map(|(&(i, _), &b)| (i, b))
+                .filter(|&&(i, _)| !items[i as usize].no_shadow)
+                .map(|&(i, [open, close])| (i, open.union(&close)))
                 .collect();
-            let sboxes: Vec<Aabb> = casters.iter().map(|&(_, b)| b).collect();
-            if sboxes.len() <= 2048 {
+            if casters.len() <= 2048 {
+                let sboxes: Vec<Aabb> = casters.iter().map(|&(_, b)| b).collect();
                 Some(Bvh8::build_shadow(&sboxes, 1, |k| casters[k[0] as usize].0))
             } else {
-                Some(Bvh8::build(&sboxes, 1, |k| casters[k[0] as usize].0))
+                Some(Bvh8::build_from(casters.len(), |i| casters[i].1, 1, |k| casters[k[0] as usize].0))
             }
         } else if (32..=2048).contains(&still.len()) {
+            let boxes: Vec<Aabb> = still.iter().map(|(_, [open, close])| open.union(close)).collect();
             Some(Bvh8::build_shadow(&boxes, 1, |k| still[k[0] as usize].0))
         } else {
             None
@@ -766,7 +817,7 @@ impl World {
             hot.push(HotItem { inv0: it.inv[0], index, motion: it.motion, no_shadow: it.no_shadow, _pad: [0; 2], sway });
         }
         World {
-            still: Bvh8::build(&boxes, 1, |k| still[k[0] as usize].0),
+            still: Bvh8::build_from(still.len(), |i| still[i].1[0].union(&still[i].1[1]), 1, |k| still[k[0] as usize].0),
             shadow_still,
             moving: Moving::new(&moving),
             items,
