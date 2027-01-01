@@ -148,9 +148,15 @@ impl Places {
         let [more, behind] = &mut windows;
         let windowed = more.parts(TILE).into_iter().zip(behind.parts(TILE)).map(|(light, way)| Some(Lit { light, way })).chain(std::iter::repeat_with(|| None));
         let parts: Vec<_> = parts.zip(ones).zip(windowed).collect();
-        let found = par::map_into(parts, |k, ((((((sites, stuff), light), shown), way), one), windows)| {
-            Part { r, eye, lamps: &lamps, g, top: k * TILE, sites, stuff, shown, lit: Lit { light, way }, windows, one }.look()
-        });
+        let found = if g.w * g.h < 2048 || par::threads() <= 1 {
+            parts.into_iter().enumerate().map(|(k, ((((((sites, stuff), light), shown), way), one), windows))| {
+                Part { r, eye, lamps: &lamps, g, top: k * TILE, sites, stuff, shown, lit: Lit { light, way }, windows, one }.look()
+            }).collect()
+        } else {
+            par::map_into(parts, |k, ((((((sites, stuff), light), shown), way), one), windows)| {
+                Part { r, eye, lamps: &lamps, g, top: k * TILE, sites, stuff, shown, lit: Lit { light, way }, windows, one }.look()
+            })
+        };
         let (mut open, mut into, mut simple, mut dim) = (vec![], vec![], vec![], [vec![], vec![]]);
         for f in found {
             (open.push(f.open), into.push(f.into), simple.extend(f.simple));
@@ -197,7 +203,7 @@ impl Places {
         let g = self.g;
         self.mirrored = Some(self.look_into(r, eye, seen));
         let mut of = Table::new(g, [0.0; 5]);
-        let plain = par::map_into(of.parts(TILE), |k, mut out| {
+        let colour = |k: usize, mut out: Lines<5>| {
             let mut plain = vec![];
             for x in (0..g.w).step_by(TILE) {
                 let simple = self.simple.at(x, k * TILE) && x + TILE < g.w && k * TILE + TILE < g.h;
@@ -227,7 +233,13 @@ impl Places {
                 }
             }
             plain
-        });
+        };
+        let parts = of.parts(TILE);
+        let plain = if g.w * g.h < 2048 || par::threads() <= 1 {
+            parts.into_iter().enumerate().map(|(k, out)| colour(k, out)).collect()
+        } else {
+            par::map_into(parts, colour)
+        };
         Colours { of, plain: Tiles::new(&g, plain.concat()) }
     }
 
@@ -258,9 +270,12 @@ impl Places {
         let g = self.g;
         let mut out = Table::new(g, [0.0; 3]);
         let into = std::mem::take(&mut self.into);
-        let work = out.parts(TILE).into_iter().zip(into).collect();
+        if into.iter().all(Wave::is_empty) {
+            return out;
+        }
+        let work: Vec<_> = out.parts(TILE).into_iter().zip(into).collect();
         let all = &*self;
-        let rough = par::map_into(work, |k, (mut out, wave): (Lines<3>, Wave)| {
+        let trace = |k: usize, (mut out, wave): (Lines<3>, Wave)| {
             let mut rough = vec![false; g.w.div_ceil(TILE)];
             if !wave.is_empty() {
                 wave.blurred().for_each(|i| rough[i as usize % g.w / TILE] = true);
@@ -272,14 +287,19 @@ impl Places {
                 }
             }
             rough
-        });
+        };
+        let rough = if g.w * g.h < 2048 || par::threads() <= 1 {
+            work.into_iter().enumerate().map(|(k, w)| trace(k, w)).collect()
+        } else {
+            par::map_into(work, trace)
+        };
         // What wide lobes show has been looked at in one direction each.
         let rough = Tiles::new(&g, rough.concat());
         if rough.any() {
             let soft = smooth(&self.sites, &out, &ONCE, 1, Some(&rough));
             // The wider a lobe is the fewer looks have found what is bright in it.
             let softer = smooth(&self.sites, &soft, &ONCE, SIDE, Some(&rough));
-            par::map_into(out.parts(TILE), |k, mut out| {
+            let mix = |k: usize, mut out: Lines<3>| {
                 for (j, x) in (0..out.len()).flat_map(|j| (0..g.w).step_by(LANES).map(move |x| (j, x))).filter(|(_, x)| rough.at(*x, k * TILE)) {
                     let y = k * TILE + j;
                     let width = Sites::of(self.sites.along(x as isize, y)).width();
@@ -287,7 +307,13 @@ impl Places {
                     let [some, all] = [ROUGH, WIDE].map(|w| width.ge(Fx8::splat(w)));
                     out.put_along(x, j, from_fn(|c| all.select(softer[c], some.select(soft[c], own[c]))));
                 }
-            });
+            };
+            let parts = out.parts(TILE);
+            if g.w * g.h < 16_384 || par::threads() <= 1 {
+                parts.into_iter().enumerate().for_each(|(k, out)| mix(k, out));
+            } else {
+                par::map_into(parts, mix);
+            }
         }
         out
     }
@@ -331,12 +357,18 @@ fn add(more: &Table<6>, light: &mut Table<6>) {
 /// Do something with all of a table, eight places by eight, by parts of it: with
 /// those at `x` in line `j` of the part, which is line `y` of the table.
 pub fn for_all<const N: usize>(table: &mut Table<N>, each: impl Fn(&mut Lines<N>, usize, usize, usize) + Sync) {
-    let w = table.g.w;
-    par::map_into(table.parts(TILE), |k, mut part| {
+    let (w, n) = (table.g.w, table.g.w * table.g.h);
+    let run = |k: usize, mut part: Lines<N>| {
         for (j, x) in (0..part.len()).flat_map(|j| (0..w).step_by(LANES).map(move |x| (j, x))) {
             each(&mut part, x, j, k * TILE + j);
         }
-    });
+    };
+    let parts = table.parts(TILE);
+    if n < 32_768 || par::threads() <= 1 {
+        parts.into_iter().enumerate().for_each(|(k, part)| run(k, part));
+    } else {
+        par::map_into(parts, run);
+    }
 }
 
 /// Some lines of places that are filled together; `top` is the first.

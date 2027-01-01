@@ -157,21 +157,28 @@ pub struct Brush<'a> {
     behind: Vec<(u32, f32, f32)>,
     /// What the first pane before each point mirrors, for those who want to have it apart.
     pub over: Vec<V3>,
+    /// Keep what panes mirror apart from the rest, allocating `over` only if any arrives.
+    pub keep_over: bool,
 }
 
 /// What points have got so far, and what lies over them.
 struct Told<'a> {
     all: &'a mut [V3],
-    over: &'a mut [V3],
+    over: &'a mut Vec<V3>,
+    keep_over: bool,
 }
 
 impl Told<'_> {
     #[inline(always)]
     fn add(&mut self, of: u32, c: V3) {
         let i = (of & !OVER) as usize;
-        match self.over.get_mut(i) {
-            Some(over) if of & OVER != 0 => *over += c,
-            _ => self.all[i] += c,
+        if of & OVER != 0 && self.keep_over {
+            if self.over.is_empty() {
+                self.over.resize(self.all.len(), V3::ZERO);
+            }
+            self.over[i] += c;
+        } else {
+            self.all[i] += c;
         }
     }
 }
@@ -181,14 +188,14 @@ type Pixel<'a> = &'a dyn Fn(u32) -> (usize, usize);
 
 impl Brush<'_> {
     pub fn new<'a>(r: &'a Prepared<'a>, eye: &'a Eye<'a>, places: &'a Places, seen: &'a Projection) -> Brush<'a> {
-        Brush { r, eye, places, seen, machine: Machine::default(), grains: vec![], behind: vec![], over: vec![] }
+        Brush { r, eye, places, seen, machine: Machine::default(), grains: vec![], behind: vec![], over: vec![], keep_over: false }
     }
 
     /// Add to `told` what these rays see. They have been past `deep` mirrors and
     /// panes; if none, they have met something already.
     pub fn follow(&mut self, mut wave: Wave, deep: u32, told: &mut [V3], pixel: impl Fn(u32) -> (usize, usize)) {
         let mut over = std::mem::take(&mut self.over);
-        let (mut told, pixel) = (Told { all: told, over: &mut over }, |i: u32| pixel(i & !OVER));
+        let (mut told, pixel) = (Told { all: told, over: &mut over, keep_over: self.keep_over }, |i: u32| pixel(i & !OVER));
         for deep in deep..DEEP {
             if wave.is_empty() {
                 break;

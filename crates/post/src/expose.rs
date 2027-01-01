@@ -235,7 +235,11 @@ fn patches(f: &Frame) -> Vec<Patch> {
         };
         sums(f, down.clone(), &across).into_iter().enumerate().filter_map(patch).collect::<Vec<_>>()
     };
-    par::map(ny, row).into_iter().flatten().collect()
+    if f.w * f.h < 65_536 || par::threads() <= 1 {
+        (0..ny).flat_map(row).collect()
+    } else {
+        par::map(ny, row).into_iter().flatten().collect()
+    }
 }
 
 /// The sums of a row of patches: one for each of the pieces `across` the lines `down`.

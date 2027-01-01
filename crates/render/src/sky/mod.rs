@@ -10,7 +10,7 @@ pub use air::SunDisc;
 use canvas::{Canvas, Layer};
 use clouds::Clouds;
 use crate::env::{texel_dir, EnvMap, SUN_ANGLE};
-use em_base::{par, v3, Fx8, Image, V3x8, LANES, V3};
+use em_base::{v3, Fx8, Image, V3x8, LANES, V3};
 use em_scene::Sky;
 use stars::Stars;
 use std::f32::consts::{PI, TAU};
@@ -171,8 +171,13 @@ impl Dome {
             let (light, pass) = self.clouds.as_ref().map_or((V3x8::zero(), Fx8::one()), |c| c.glance(d, texel));
             (light + back * pass).to_lanes()
         };
-        let rows = par::map(h, |y| (0..w).step_by(LANES).flat_map(|x| eight(x, y)).collect::<Vec<_>>());
-        EnvMap::new(Image { w, h, px: rows.concat() })
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in (0..w).step_by(LANES) {
+                px.extend_from_slice(&eight(x, y));
+            }
+        }
+        EnvMap::new(Image { w, h, px })
     }
 
     /// Radiance from directions `d` resolved to about `width` radians, without

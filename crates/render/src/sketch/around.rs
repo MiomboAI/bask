@@ -94,18 +94,29 @@ pub fn add(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, all: &mut
     let mut met = vec![NOWHERE; g.w * g.h];
     let thin = r.scene.items.iter().map(|i| i.materials.iter().any(|m| m.lets_light_through())).collect();
     let from = Around { r, set, eye, seen, all, thin };
-    let parts = found.parts(LINES).into_iter().zip(met.chunks_mut(g.w * LINES)).collect();
-    let hidden = par::map_into(parts, |k, (mut out, met): (Lines<10>, &mut [u32])| {
+    let parts: Vec<_> = found.parts(LINES).into_iter().zip(met.chunks_mut(g.w * LINES)).collect();
+    let look = |k: usize, (mut out, met): (Lines<10>, &mut [u32])| {
         let (mut m, mut hidden) = (Machine::default(), vec![]);
         met.chunks_mut(g.w).enumerate().for_each(|(j, met)| from.look(&mut m, k * LINES + j, &mut out, j, met, &mut hidden));
         hidden
-    });
+    };
+    let hidden = if g.w * g.h < 2048 || par::threads() <= 1 {
+        parts.into_iter().enumerate().map(|(k, p)| look(k, p)).collect()
+    } else {
+        par::map_into(parts, look)
+    };
     let hidden = hidden.concat();
     let hidden: Vec<(V3, V3)> = hidden.iter().step_by(hidden.len().div_ceil(HIDDEN).max(1)).copied().collect();
-    let brought = par::map(hidden.len().div_ceil(TOGETHER), |k| {
+    let again = |k: usize| {
         let first = k * TOGETHER;
         from.again(first, &hidden[first..(first + TOGETHER).min(hidden.len())])
-    });
+    };
+    let chunks = hidden.len().div_ceil(TOGETHER);
+    let brought = if chunks <= 1 || par::threads() <= 1 {
+        (0..chunks).map(again).collect()
+    } else {
+        par::map(chunks, again)
+    };
     let brought = brought.concat();
     // Rays that have met nobody who is known count themselves instead.
     let links = |x: usize, y: usize| -> [(usize, usize); LANES] {

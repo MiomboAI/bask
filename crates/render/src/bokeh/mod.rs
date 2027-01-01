@@ -33,6 +33,7 @@ use em_scene::{Light, LightShape, Scene};
 use hidden::Hidden;
 use parts::Part;
 use spot::Spot;
+use std::cell::OnceCell;
 use std::ops::Range;
 use uneven::Uneven;
 pub(crate) use spot::Image;
@@ -87,16 +88,21 @@ enum Drawn {
 impl Bokeh {
     /// For pictures `w` pixels wide, with the `sun` in the sky.
     pub fn new(scene: &Scene, sun: Option<Light>, w: usize) -> Bokeh {
+        Bokeh::of(scene, sun, w, true)
+    }
+
+    fn of(scene: &Scene, sun: Option<Light>, w: usize, with_specks: bool) -> Bokeh {
         if scene.camera.panorama {
             return Bokeh::none(scene);
         }
-        let (lens, pixel) = (Lens::new(&scene.camera), 2.0 / w as f32);
+        let pixel = 2.0 / w as f32;
+        let lens = OnceCell::new();
         let mut lamps = vec![];
         let mut lamp = |i: usize, light: u32| {
             let spot = Spot::of_lamp(scene, i, 0.5)?;
             let round = !matches!(scene.lights[light as usize].shape, LightShape::Rect { .. });
             let way = Spot::of_lamp(scene, i, 0.0).zip(Spot::of_lamp(scene, i, 1.0)).map_or(0.0, |(a, b)| a.image.way(&b.image));
-            let (kind, parts) = match spot.is_lost(&lens, pixel, way, round) {
+            let (kind, parts) = match spot.is_lost(lens.get_or_init(|| Lens::new(&scene.camera)), pixel, way, round) {
                 true => (Drawn::Lamp, vec![Part::WHOLE]),
                 false if spot.reach() < BLURRED * pixel => return None,
                 false => (Drawn::Large, Part::all(spot.half(), round)?),
@@ -108,16 +114,20 @@ impl Bokeh {
             item if item.off_camera => None,
             item if item.light.is_some() => lamp(i, item.light?),
             // Others would miss its shadow and its image in a mirror.
-            item if !item.no_shadow || !speck::is_small(item, &scene.camera, w) => None,
+            item if !with_specks || !item.no_shadow || !speck::is_small(item, &scene.camera, w) => None,
             item if item.materials.iter().any(|m| m.emits()) => Some(Drawn::Glowing),
             _ => Some(Drawn::Speck),
         };
         let drawn: Vec<_> = (0..scene.items.len()).map(kind).collect();
-        let specks = (0..drawn.len()).filter(|&i| matches!(drawn[i], Some(Drawn::Speck | Drawn::Glowing))).collect();
+        let specks = if with_specks {
+            (0..drawn.len()).filter(|&i| matches!(drawn[i], Some(Drawn::Speck | Drawn::Glowing))).collect()
+        } else {
+            vec![]
+        };
         let sun = sun.filter(|sun| {
             Spot::of_sun(&scene.camera, sun, 0.5).is_some_and(|spot| {
                 let way = Spot::of_sun(&scene.camera, sun, 0.0).zip(Spot::of_sun(&scene.camera, sun, 1.0)).map_or(0.0, |(a, b)| a.image.way(&b.image));
-                spot.is_lost(&lens, pixel, way, true)
+                spot.is_lost(lens.get_or_init(|| Lens::new(&scene.camera)), pixel, way, true)
             })
         });
         Bokeh { sun, lamps, specks, drawn, once: false }
@@ -125,7 +135,7 @@ impl Bokeh {
 
     /// The same for a sketch: nothing but lamps and the sun, in the middle of the exposure.
     pub fn lamps(scene: &Scene, sun: Option<Light>, w: usize) -> Bokeh {
-        Bokeh { once: true, ..Bokeh::new(scene, sun, w).without_specks() }
+        Bokeh { once: true, ..Bokeh::of(scene, sun, w, false) }
     }
 
     /// Leave it to paths to find what does not shine by itself.
@@ -183,6 +193,9 @@ impl Bokeh {
     /// What lies over a picture of everything else, or nothing at all. A pixel of that is
     /// mostly as bright as `usual`.
     pub fn draw(&self, r: &Prepared, set: &Settings, usual: impl FnOnce() -> f32) -> Vec<Overlay> {
+        if self.sun.is_none() && self.lamps.is_empty() && self.specks.is_empty() {
+            return vec![];
+        }
         let (w, h, cam) = (set.w, set.h, &r.scene.camera);
         let lens = Lens::new(cam);
         let mut spots: Vec<Spot> = self.shining(r, set).into_iter().map(|s| s.eased(&lens, 2.0 / w as f32)).collect();
@@ -353,5 +366,28 @@ mod tests {
         assert!(all.iter().all(|b| b.len() == 1 || sizes[b.clone()].iter().sum::<usize>() <= 10), "{all:?}");
         assert_eq!(all.len(), 6);
         assert!(batches([].into_iter(), 10).is_empty());
+    }
+
+    #[test]
+    fn lamps_bokeh_skips_specks() {
+        use em_base::Xf;
+        use em_scene::{Item, Material};
+        use std::sync::Arc;
+        let shape = Arc::new(em_geo::Shape::new(em_geo::shapes::sphere(0.05, 8)));
+        let mut scene = Scene::default();
+        scene.camera.fstop = 1.4;
+        scene.camera.focus = [200.0; 2];
+        scene.items.push(Item {
+            shape,
+            xf: [Xf::translate(V3::new(0.0, 0.0, -40.0)); 2],
+            materials: vec![Arc::new(Material::default())],
+            id: 1,
+            light: None,
+            no_shadow: true,
+            off_camera: false,
+        });
+        assert!(Bokeh::new(&scene, None, 640).has_speck(0));
+        let sketch = Bokeh::lamps(&scene, None, 640);
+        assert!(!sketch.has(0) && !sketch.draws_sun());
     }
 }

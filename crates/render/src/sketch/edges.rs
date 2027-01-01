@@ -64,6 +64,7 @@ pub struct Drawn<'a> {
     pub px: &'a [V3],
     /// What panes mirror, if that is kept apart.
     pub over: &'a [V3],
+    pub keep_over: bool,
     pub seen: &'a [Seen],
 }
 
@@ -73,7 +74,12 @@ type Edge = (u32, V3, V3);
 impl Drawn<'_> {
     /// Pixels that show an edge, and the colours that they get.
     pub fn edges(&self) -> Vec<Vec<Edge>> {
-        par::map(self.seen.len().div_ceil(self.w * HIGH), |k| self.band(k * HIGH))
+        let n = self.seen.len().div_ceil(self.w * HIGH);
+        if self.seen.len() < 16_384 || par::threads() <= 1 {
+            (0..n).map(|k| self.band(k * HIGH)).collect()
+        } else {
+            par::map(n, |k| self.band(k * HIGH))
+        }
     }
 
     fn band(&self, top: usize) -> Vec<Edge> {
@@ -97,8 +103,11 @@ impl Drawn<'_> {
             }
         }
         let mut brush = Brush::new(self.r, self.eye, self.places, self.to);
+        brush.keep_over = self.keep_over;
         let mut drawn: Vec<V3> = told.iter().map(|t| t[0]).collect();
-        brush.over = told.iter().map(|t| t[1]).take(if self.over.is_empty() { 0 } else { told.len() }).collect();
+        if !self.over.is_empty() {
+            brush.over = told.iter().map(|t| t[1]).collect();
+        }
         brush.follow(wave, 0, &mut drawn, |k| self.pixel(at[k as usize]));
         let over = brush.over.into_iter().chain(std::iter::repeat(V3::ZERO));
         at.into_iter().zip(drawn).zip(over).map(|((i, c), over)| (i, c, over)).collect()

@@ -1,6 +1,6 @@
 //! Means over neighbours on one surface.
 
-use super::table::{Grid, Table};
+use super::table::{Grid, Lines, Table};
 use em_base::{par, Fx8, Mx8, V3x8, LANES};
 
 /// What neighbours in a line count from the first to the last. Any four of them
@@ -156,7 +156,7 @@ fn pass<const N: usize>(
     let g = sites.g;
     let mut out = Table::new(g, [0.0; N]);
     let reach = counts.len() / 2;
-    par::map_into(out.parts(LINES), |k, mut out| {
+    let work = |k: usize, mut out: Lines<N>| {
         for j in 0..out.len() {
             let y = k * LINES + j;
             // Those above the first line and below the last are left out.
@@ -181,7 +181,13 @@ fn pass<const N: usize>(
                 out.put_along(x, j, sum.map(|s| s * per));
             }
         }
-    });
+    };
+    let parts = out.parts(LINES);
+    if g.w * g.h < 16_384 || par::threads() <= 1 {
+        parts.into_iter().enumerate().for_each(|(k, out)| work(k, out));
+    } else {
+        par::map_into(parts, work);
+    }
     out
 }
 

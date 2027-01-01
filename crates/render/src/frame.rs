@@ -343,13 +343,36 @@ impl Frame {
         }
     }
 
+    /// An empty one with only the buffers a sketch meter reads: body, gloss,
+    /// air, body albedo, item and position.
+    pub fn for_meter(w: usize, h: usize) -> Frame {
+        let n = w * h;
+        let mean_only = || Light { mean: vec![V3::ZERO; n], ..Light::default() };
+        Frame {
+            w,
+            h,
+            squares: Squares::new(w, h, 1),
+            air: Seen { light: mean_only(), var: vec![] },
+            shine: Seen::default(),
+            lit: from_fn(|_| Lit { light: mean_only(), ..Lit::default() }),
+            guides: Guides { body: vec![V3::ZERO; n], ..Guides::default() },
+            item: vec![u32::MAX; n],
+            pos: vec![V3::ZERO; n],
+            items: vec![],
+            lamps: vec![],
+            camera: Camera::default(),
+            rush: vec![],
+            overlay: vec![],
+        }
+    }
+
     /// Light of one kind as rendered. Pixels that share their paths share what
     /// these have brought.
     pub fn light(&self, part: Part, i: usize) -> V3 {
-        let near = |l: &Light| if self.squares.side == 1 { l.mean[i] } else { l.of(self.squares.pixels(self.squares.of(i))) };
+        let near = |l: &Light| if l.mean.is_empty() { V3::ZERO } else if self.squares.side == 1 { l.mean[i] } else { l.of(self.squares.pixels(self.squares.of(i))) };
         match part {
-            Part::Air => self.air.light.mean[i],
-            Part::Shine => self.shine.light.mean[i],
+            Part::Air => self.air.light.mean.get(i).copied().unwrap_or(V3::ZERO),
+            Part::Shine => self.shine.light.mean.get(i).copied().unwrap_or(V3::ZERO),
             Part::Body => near(&self.lit[0].light),
             Part::Gloss => near(&self.lit[1].light),
         }
@@ -393,6 +416,11 @@ impl Frame {
 
     /// The picture, for who has its `Part::Air`.
     fn completed(&self, mut air: Vec<V3>) -> Vec<V3> {
+        if air.len() < 16_384 {
+            let mut lines = Lines::new(self);
+            air.chunks_exact_mut(self.w).enumerate().for_each(|(y, line)| lines.complete(y, line));
+            return air;
+        }
         par::chunks_mut(&mut air, (self.w * ROWS).max(1), |part, some| {
             let mut lines = Lines::new(self);
             some.chunks_exact_mut(self.w).enumerate().for_each(|(j, line)| lines.complete(part * ROWS + j, line));
@@ -461,5 +489,24 @@ mod tests {
             }
             assert!(met.iter().all(|n| *n == 1), "{met:?}");
         }
+    }
+
+    #[test]
+    fn meter_frame_matches_full_frame_without_unused_buffers() {
+        let (w, h) = (17, 9);
+        let (mut full, mut meter) = (Frame::new(w, h), Frame::for_meter(w, h));
+        for i in 0..w * h {
+            let (air, body, gloss) = (V3::new(0.1, 0.2, 0.3) * i as f32, V3::splat(i as f32 * 0.5), V3::splat(0.25));
+            for f in [&mut full, &mut meter] {
+                f.air.light.mean[i] = air;
+                f.lit[0].light.mean[i] = body;
+                f.lit[1].light.mean[i] = gloss;
+                f.guides.body[i] = V3::splat(0.4);
+                f.item[i] = 0;
+            }
+        }
+        assert!(meter.shine.light.mean.is_empty() && meter.air.var.is_empty() && meter.lit[0].met.is_empty());
+        assert_eq!(meter.beauty(), full.beauty());
+        assert!((0..w * h).all(|i| meter.radiance(i) == full.radiance(i)));
     }
 }

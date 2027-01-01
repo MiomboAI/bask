@@ -78,16 +78,19 @@ pub trait Paint: Send + Sync {
 /// The upper half of the dome; nothing is painted below the horizon.
 pub struct Canvas {
     painter: Box<dyn Paint>,
-    levels: Vec<Vec<OnceLock<Vec<Layer>>>>,
+    levels: [OnceLock<Vec<OnceLock<Vec<Layer>>>>; LEVELS],
 }
 
 impl Canvas {
     pub fn new(painter: impl Paint + 'static) -> Canvas {
-        let tiles = |l: usize| {
-            let across = (ROUND << l) / SIDE;
+        Canvas { painter: Box::new(painter), levels: std::array::from_fn(|_| OnceLock::new()) }
+    }
+
+    fn level_tiles(&self, level: usize) -> &[OnceLock<Vec<Layer>>] {
+        self.levels[level].get_or_init(|| {
+            let across = (ROUND << level) / SIDE;
             (0..across * across / 4).map(|_| OnceLock::new()).collect()
-        };
-        Canvas { painter: Box::new(painter), levels: (0..LEVELS).map(tiles).collect() }
+        })
     }
 
     /// What `Paint::glance` tells, with nothing painted.
@@ -98,7 +101,7 @@ impl Canvas {
     /// Tile `i` of a level, painted now if nobody has looked there before.
     fn tile(&self, level: usize, i: usize) -> &[Layer] {
         let (round, across) = (ROUND << level, (ROUND << level) / SIDE);
-        self.levels[level][i].get_or_init(|| self.painter.paint(&Tile { round, col: i % across * SIDE, row: i / across * SIDE }))
+        self.level_tiles(level)[i].get_or_init(|| self.painter.paint(&Tile { round, col: i % across * SIDE, row: i / across * SIDE }))
     }
 
     /// Number of tiles painted so far across all levels.
@@ -112,7 +115,7 @@ impl Canvas {
     /// that go over the sky side by side would paint one tile after the other.
     pub fn complete(&self, width: f32) {
         let level = level(width);
-        par::for_each(self.levels[level].len(), |i| {
+        par::for_each(self.level_tiles(level).len(), |i| {
             self.tile(level, i);
         });
     }
@@ -197,6 +200,16 @@ mod tests {
             });
             assert_eq!(count(), tiles);
         }
+    }
+
+    #[test]
+    fn unused_levels_stay_unallocated() {
+        let c = Canvas::new(Compass);
+        assert!(c.levels.iter().all(|l| l.get().is_none()));
+        let _ = c.glance(V3x8::splat(V3::Y), 0.1);
+        assert!(c.levels.iter().all(|l| l.get().is_none()));
+        let _ = c.at(V3::Y, TAU / ROUND as f32);
+        assert!(c.levels[0].get().is_some() && c.levels[1..].iter().all(|l| l.get().is_none()));
     }
 
     /// Light on one side of a line, none on the other.

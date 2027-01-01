@@ -43,7 +43,7 @@ impl Lack {
     pub(super) fn of(r: &Prepared, eye: &Eye, places: &Places) -> Option<Lack> {
         let g = places.g;
         let far = !(r.scene.haze.is_none() && r.clouds.is_empty());
-        let lines = par::map(g.h, |y| {
+        let line = |y: usize| {
             let mut sum = [0.0; 3];
             for x in (0..g.w).step_by(LANES) {
                 let site = |dx: isize, y: usize| Sites::of(places.sites.along(x as isize + dx, y));
@@ -63,7 +63,12 @@ impl Lack {
                 }
             }
             sum
-        });
+        };
+        let lines = if (!far && g.w * g.h < 32_768) || g.w * g.h < 512 || par::threads() <= 1 {
+            (0..g.h).map(line).collect()
+        } else {
+            par::map(g.h, line)
+        };
         let [haze, smoke, small] = [0, 1, 2].map(|k| lines.iter().map(|l| l[k]).sum::<f32>());
         let much = |(lack, share): &(Lack, f32)| {
             let sum = match lack {

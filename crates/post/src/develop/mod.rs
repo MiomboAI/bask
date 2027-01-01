@@ -85,7 +85,7 @@ pub fn fade(px: &mut [V3], k: f32) {
 pub fn to_bytes(px: &[V3], frame: u32) -> Vec<u8> {
     let mut out = vec![0u8; px.len() * 3];
     const N: usize = 1 << 14;
-    par::chunks_mut(&mut out, N * 3, |part, bytes| {
+    let pack = |part: usize, bytes: &mut [u8]| {
         let steps = Ix8::from_array(std::array::from_fn(|l| l as i32));
         for (g, out) in bytes.chunks_mut(LANES * 3).enumerate() {
             let first = part * N + g * LANES;
@@ -97,7 +97,12 @@ pub fn to_bytes(px: &[V3], frame: u32) -> Vec<u8> {
             let code = |v: Fx8| v.clamp(0.0, 255.0).to_int();
             (code(c.x) | code(c.y).shl::<8>() | code(c.z).shl::<16>()).store24(out);
         }
-    });
+    };
+    if px.len() <= N || par::threads() <= 1 {
+        out.chunks_mut(N * 3).enumerate().for_each(|(part, bytes)| pack(part, bytes));
+    } else {
+        par::chunks_mut(&mut out, N * 3, pack);
+    }
     out
 }
 
@@ -106,7 +111,7 @@ pub fn to_bytes(px: &[V3], frame: u32) -> Vec<u8> {
 pub fn to_words(px: &[V3]) -> Vec<u8> {
     let mut out = vec![0u8; px.len() * 6];
     const N: usize = 1 << 14;
-    par::chunks_mut(&mut out, N * 6, |part, bytes| {
+    let pack = |part: usize, bytes: &mut [u8]| {
         for (out, px) in bytes.chunks_mut(LANES * 6).zip(px[part * N..].chunks(LANES)) {
             let c = V3x8::load(px);
             let code = |v: Fx8| (v.saturate() * (255.0 * 256.0) + 0.5).to_int();
@@ -116,7 +121,12 @@ pub fn to_words(px: &[V3]) -> Vec<u8> {
                 out[4..].copy_from_slice(&third.to_le_bytes()[..2]);
             }
         }
-    });
+    };
+    if px.len() <= N || par::threads() <= 1 {
+        out.chunks_mut(N * 6).enumerate().for_each(|(part, bytes)| pack(part, bytes));
+    } else {
+        par::chunks_mut(&mut out, N * 6, pack);
+    }
     out
 }
 

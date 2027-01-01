@@ -15,7 +15,7 @@ const WIDE: usize = 160;
 pub fn small(r: &Prepared, places: &Places, colours: &Colours, (discs, wide): (&[Overlay], usize)) -> Frame {
     let g = places.g;
     let side = g.w.div_ceil(WIDE);
-    let mut f = Frame::new(g.w.div_ceil(side), g.h.div_ceil(side));
+    let mut f = Frame::for_meter(g.w.div_ceil(side), g.h.div_ceil(side));
     f.camera = r.scene.camera.clone();
     f.item.fill(u32::MAX);
     let mut count = vec![0.0; f.w * f.h];

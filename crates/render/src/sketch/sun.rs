@@ -28,7 +28,7 @@ pub fn shine(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, px: &mu
     let reach = radius + blur + 1.0;
     let span = |at: f32, size: usize| (at - reach).max(0.0) as usize..((at + reach).max(0.0) as usize + 1).min(size);
     let (across, down) = (span(x, set.w), span(y, set.h));
-    let lines = par::map(down.len(), |k| {
+    let line = |k: usize| {
         let y = down.start + k;
         let mut shown = vec![];
         for x in across.clone() {
@@ -47,7 +47,12 @@ pub fn shine(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, px: &mu
         }
         r.dim(&mut Machine::default(), &mut shown.iter_mut().map(|s| &mut s.3).collect::<Vec<_>>());
         shown
-    });
+    };
+    let lines = if across.len() * down.len() < 1024 || down.len() <= 1 || par::threads() <= 1 {
+        (0..down.len()).map(line).collect()
+    } else {
+        par::map(down.len(), line)
+    };
     for (i, share, emit, sight) in lines.into_iter().flatten() {
         px[i] += emit * sight.left * share;
     }

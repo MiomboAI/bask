@@ -36,10 +36,17 @@ impl<'f> Lines<'f> {
     /// All the light of line `y`, put on top of what `Part::Air` has of it.
     pub fn complete(&mut self, y: usize, air: &mut [V3]) {
         let f = self.frame;
-        let shine = f.line(&f.shine.light.mean, y);
+        let has_shine = !f.shine.light.mean.is_empty();
         let [body, gloss] = self.lit(y);
-        for (g, c) in air.chunks_mut(LANES).enumerate() {
-            (V3x8::load(c) + body[g] + gloss[g] + V3x8::load(&shine[g * LANES..])).store(c);
+        if has_shine {
+            let shine = f.line(&f.shine.light.mean, y);
+            for (g, c) in air.chunks_mut(LANES).enumerate() {
+                (V3x8::load(c) + body[g] + gloss[g] + V3x8::load(&shine[g * LANES..])).store(c);
+            }
+        } else {
+            for (g, c) in air.chunks_mut(LANES).enumerate() {
+                (V3x8::load(c) + body[g] + gloss[g]).store(c);
+            }
         }
         if !f.overlay.is_empty() || f.rush.iter().any(|c| c.meets(y)) {
             air.iter_mut().enumerate().for_each(|(x, c)| *c = f.over(y * f.w + x).over(*c));

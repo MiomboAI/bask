@@ -23,18 +23,19 @@ const PACKETS: usize = HIGH * STEP;
 
 /// The picture, from places and their `colours`.
 pub fn draw(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, places: &Places, colours: &Colours) -> Vec<V3> {
-    let mut px = vec![V3::ZERO; set.w * set.h];
-    let mut all = vec![Seen::UNKNOWN; px.len()];
-    let mut discs = vec![0.0; if is_blurred(eye, places) { px.len() } else { 0 }];
+    let n = set.w * set.h;
+    let mut px = vec![V3::ZERO; n];
+    let mut all = vec![Seen::UNKNOWN; n];
+    let mut discs = vec![0.0; if is_blurred(eye, places) { n } else { 0 }];
     let of_each = discs.chunks_mut(set.w * HIGH).map(Some).chain(std::iter::repeat_with(|| None));
-    let bands = px.chunks_mut(set.w * HIGH).zip(all.chunks_mut(set.w * HIGH)).zip(of_each).collect();
-    let over = par::map_into(bands, |k, ((px, all), mut discs): ((&mut [V3], &mut [Seen]), Option<&mut [f32]>)| {
+    let bands: Vec<_> = px.chunks_mut(set.w * HIGH).zip(all.chunks_mut(set.w * HIGH)).zip(of_each).collect();
+    let band = |k: usize, ((px, all), mut discs): ((&mut [V3], &mut [Seen]), Option<&mut [f32]>)| {
         let mut left = Left { all: vec![], seen: all };
         Band { r, eye, places, colours, w: set.w, top: k * HIGH }.fill(px, discs.as_deref_mut(), &mut left);
         let (wave, between) = left.shared(set.w, eye.at);
         let pixel = |i: u32| (i as usize % set.w, k * HIGH + i as usize / set.w);
         let mut brush = Brush::new(r, eye, places, seen);
-        brush.over = vec![V3::ZERO; if discs.is_some() { px.len() } else { 0 }];
+        brush.keep_over = discs.is_some();
         brush.follow(wave, 0, px, pixel);
         even_out(&brush.grains, 0, px, set.w);
         let first = brush.grains.len();
@@ -54,7 +55,9 @@ pub fn draw(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, places: 
             }
             px[i as usize] = mean(c);
             if let Some(discs) = &mut discs {
-                brush.over[i as usize] = mean(mirrored);
+                if !brush.over.is_empty() {
+                    brush.over[i as usize] = mean(mirrored);
+                }
                 discs[i as usize] = ends.iter().map(|e| discs[*e as usize] * 0.25).sum();
             }
         }
@@ -62,14 +65,32 @@ pub fn draw(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, places: 
         even_out(&brush.grains, first, px, set.w);
         refocus(eye, &mut brush, &mut discs);
         brush.over
-    });
+    };
+    let over = if n < 16_384 || par::threads() <= 1 {
+        bands.into_iter().enumerate().map(|(k, b)| band(k, b)).collect()
+    } else {
+        par::map_into(bands, band)
+    };
     // What panes mirror is as sharp as they are, whatever is seen through them.
-    let mut over = over.concat();
-    let edges = Drawn { r, eye, places, to: seen, w: set.w, px: &px, over: &over, seen: &all }.edges();
+    let mut over = if over.iter().any(|b| !b.is_empty()) {
+        let mut flat = vec![V3::ZERO; n];
+        for (k, b) in over.into_iter().enumerate() {
+            if !b.is_empty() {
+                flat[k * set.w * HIGH..][..b.len()].copy_from_slice(&b);
+            }
+        }
+        flat
+    } else {
+        vec![]
+    };
+    let edges = Drawn { r, eye, places, to: seen, w: set.w, px: &px, over: &over, keep_over: !discs.is_empty(), seen: &all }.edges();
     for (i, c, mirrored) in edges.into_iter().flatten() {
         px[i as usize] = c;
-        if let Some(over) = over.get_mut(i as usize) {
-            *over = mirrored;
+        if !discs.is_empty() && (mirrored != V3::ZERO || !over.is_empty()) {
+            if over.is_empty() {
+                over.resize(n, V3::ZERO);
+            }
+            over[i as usize] = mirrored;
         }
     }
     for (i, c) in over.iter_mut().enumerate().filter(|(_, c)| **c != V3::ZERO) {
@@ -77,6 +98,7 @@ pub fn draw(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, places: 
         px[i] += *c * soft;
         *c = *c * (1.0 - soft);
     }
+    drop(all);
     if !discs.is_empty() {
         blur(&mut px, &discs, set.w);
     }

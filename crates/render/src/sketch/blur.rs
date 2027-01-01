@@ -35,12 +35,13 @@ pub fn blur(px: &mut [V3], discs: &[f32], w: usize) {
     // Nobody asks further away than this: what is wider goes into larger cells.
     let rim = (most / SIDE as f32).min(WIDE) as usize + 2;
     let g = Grid::new(w.div_ceil(SIDE), h.div_ceil(SIDE), rim);
+    // Before the plane of focus there is often nothing at all.
+    let over = discs.iter().any(|r| *r < -SHARP);
     // Colour times share, share, and radius of cells: those behind, and those before.
-    let mut layers = [(); 2].map(|_| Table::new(g, [0.0; 5]));
+    let mut behind = Table::new(g, [0.0; 5]);
+    let mut before = if over { Table::new(g, [0.0; 5]) } else { Table::empty(g) };
     {
-        let [behind, before] = &mut layers;
-        let parts = behind.parts(TILE).into_iter().zip(before.parts(TILE)).collect();
-        par::map_into(parts, |k, (mut behind, mut before): (Lines<5>, Lines<5>)| {
+        let fill = |k: usize, (mut behind, mut before): (Lines<5>, Option<Lines<5>>)| {
             for (j, x) in (0..behind.len()).flat_map(|j| (0..g.w).map(move |x| (j, x))) {
                 let (mut sum, mut radius) = ([(V3::ZERO, 0.0); 2], [0.0; 2]);
                 let (top, left) = ((k * TILE + j) * SIDE, x * SIDE);
@@ -54,19 +55,27 @@ pub fn blur(px: &mut [V3], discs: &[f32], w: usize) {
                         count += 1.0;
                     }
                 }
-                for (side, out) in [&mut behind, &mut before].into_iter().enumerate() {
+                let put = |out: &mut Lines<5>, side: usize| {
                     let (c, s) = sum[side];
                     let c = c / count;
                     out.put_one((x, j), [c.x, c.y, c.z, s / count, radius[side] / s.max(1e-9)]);
+                };
+                put(&mut behind, 0);
+                if let Some(before) = &mut before {
+                    put(before, 1);
                 }
             }
-        });
+        };
+        let befores = before.parts(TILE).into_iter().map(Some).chain(std::iter::repeat_with(|| None));
+        let parts: Vec<_> = behind.parts(TILE).into_iter().zip(befores).collect();
+        if g.w * g.h < 4096 || par::threads() <= 1 {
+            parts.into_iter().enumerate().for_each(|(k, p)| fill(k, p));
+        } else {
+            par::map_into(parts, fill);
+        }
     }
-    // Before the plane of focus there is often nothing at all.
-    let over = discs.iter().any(|r| *r < -SHARP);
-    let [behind, before] = layers;
     let (behind, before) = (spread(&behind, SIDE), over.then(|| spread(&before, SIDE)));
-    par::chunks_mut(px, w * SIDE, |k, px| {
+    let apply = |k: usize, px: &mut [V3]| {
         for (j, line) in px.chunks_mut(w).enumerate() {
             let y = k * SIDE + j;
             for x in (0..w).step_by(LANES) {
@@ -85,7 +94,12 @@ pub fn blur(px: &mut [V3], discs: &[f32], w: usize) {
                 (0..n).for_each(|l| line[x + l] = all.lane(l));
             }
         }
-    });
+    };
+    if px.len() < 16_384 || par::threads() <= 1 {
+        px.chunks_mut(w * SIDE).enumerate().for_each(|(k, px)| apply(k, px));
+    } else {
+        par::chunks_mut(px, w * SIDE, apply);
+    }
 }
 
 /// What lies at eight points between the four cells around each, that are `side` points wide.
@@ -129,7 +143,7 @@ fn spread(layer: &Table<5>, side: usize) -> Table<4> {
     let most = WIDE * side as f32;
     let wider = (radii.iter().any(|r| *r > most) && g.w.min(g.h) > 2).then(|| spread(&halved(layer), side * 2));
     let mut out = Table::new(g, [0.0; 4]);
-    par::map_into(out.parts(TILE), |k, mut out| {
+    let work = |k: usize, mut out: Lines<4>| {
         for x in (0..g.w).step_by(LANES) {
             let radius = radii[k * tw + x / TILE];
             if radius == 0.0 {
@@ -161,7 +175,13 @@ fn spread(layer: &Table<5>, side: usize) -> Table<4> {
                 out.put_along(x, j, sum);
             }
         }
-    });
+    };
+    let parts = out.parts(TILE);
+    if g.w * g.h < 4096 || par::threads() <= 1 {
+        parts.into_iter().enumerate().for_each(|(k, out)| work(k, out));
+    } else {
+        par::map_into(parts, work);
+    }
     out
 }
 
@@ -170,7 +190,7 @@ fn halved(layer: &Table<5>) -> Table<5> {
     let of = layer.g;
     let g = of.halved();
     let mut out = Table::new(g, [0.0; 5]);
-    par::map_into(out.parts(TILE), |k, mut out| {
+    let work = |k: usize, mut out: Lines<5>| {
         for (j, x) in (0..out.len()).flat_map(|j| (0..g.w).map(move |x| (j, x))) {
             let y = k * TILE + j;
             let mut sum = [0.0; 5];
@@ -184,7 +204,13 @@ fn halved(layer: &Table<5>) -> Table<5> {
             let [r, g, b, share, radius] = sum;
             out.put_one((x, j), [r / count, g / count, b / count, share / count, radius / share.max(1e-9)]);
         }
-    });
+    };
+    let parts = out.parts(TILE);
+    if g.w * g.h < 4096 || par::threads() <= 1 {
+        parts.into_iter().enumerate().for_each(|(k, out)| work(k, out));
+    } else {
+        par::map_into(parts, work);
+    }
     out
 }
 

@@ -31,7 +31,7 @@ pub fn lamps(px: &[V3], w: usize, cam: &Camera, around: impl Fn(usize, usize) ->
         return vec![];
     }
     let h = px.len() / w;
-    let rows = par::map(h, |y| {
+    let row = |y: usize| {
         // Together with the pixels beside it, or a lamp that moves from one to
         // the next would flash.
         let nine = |x: usize| {
@@ -51,7 +51,12 @@ pub fn lamps(px: &[V3], w: usize, cam: &Camera, around: impl Fn(usize, usize) ->
             luma.ge(Fx8::splat(0.03 * LAMP)).each().map(move |l| g * LANES + l)
         };
         line.chunks(LANES).enumerate().flat_map(bright).filter_map(of).collect::<Vec<_>>()
-    });
+    };
+    let rows = if px.len() < 32_768 || par::threads() <= 1 {
+        (0..h).map(row).collect()
+    } else {
+        par::map(h, row)
+    };
     rows.into_iter().flatten().collect()
 }
 
