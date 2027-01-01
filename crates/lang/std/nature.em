@@ -1150,8 +1150,36 @@ def _dustmote long=min(.2,.05*pow(rnd(),-.5)) : mote
 def motes thick=1
   fall _dustmote every 6*pow(thick,-1/3) speed 1.6 flutter 5 spin .2 to 500
 
-// The painted floor and walls of a pool.
-mat lining : paint color=rgb(.6,.8,.86)
+// The tiled floor and walls of a pool: pale blue-grey glazed tiles, cement
+// joints, mineral grain, uneven shade and a trace of settled silt.
+mat lining : tile color=rgb(.23,.31,.35) square=10 grout=rgb(.36,.40,.42)
+  g = (p.x,0,p.z)
+  c = uv/square
+  one = hash((floor(c.x),floor(c.y),id*97))
+  two = hash((floor(c.x)+31,floor(c.y)+57,id*97))
+  f = (fract(c.x)-.5,fract(c.y)-.5)
+  edge = (.5-max(abs(f.x),abs(f.y)))*square+.025*sfbm(p*2.8,3)
+  k = smooth(.12,.22,edge)
+  hue = mix(rgb(.95,.99,1.02),rgb(1.04,1.01,.97),two)
+  shade = 1-.22*smooth(-.2,.65,sfbm(g*.0045+3,4)+.45*sfbm(g*.024+7,3))
+  silt = smooth(.15,.72,sfbm(g*.016+11,4)+.35*sfbm(g*.08+2,3))*.16
+  speck = smooth(.64,.86,spots(g*.18+5,3))*.24
+  tile = mix(color*hue*(.93+.14*one)*(1+.07*sfbm(p*.55,4)),rgb(.14,.17,.16),silt)*(1-speck)*shade
+  joint = grout*(.90+.22*sfbm(p*2.6,4))*(1-.26*silt)*shade
+  color = mix(joint,tile,k)
+  rough = mix(.92,.45,k)
+  coat = 0
+  bump = k*(.06+.02*smooth(.12,.9,edge)+.008*sfbm(p*.7,3))
+
+// Pool water: clear water with small patchy wind and wall ripples too fine for
+// the mesh.
+mat _poolwater stir=1 : water
+  patch = .22+1.05*smooth(-.25,.5,sfbm((p.x*.0040+2,t*.12,p.z*.0040+8),2))
+  u1 = p.x*.86+p.z*.51
+  v1 = p.z*.86-p.x*.51
+  u2 = p.x*.28-p.z*.96
+  v2 = p.x*.96+p.z*.28
+  bump = stir*patch*(.052*waves((u1*.064,8.0*t,v1*.052),1)+.022*waves((u2*.120+4,11.0*t,v2*.098),1))
 
 // What the wind leaves on water: a leaf now and then, needles, husks, dust.
 def _flotsam kinds=32 : matte
@@ -1173,8 +1201,9 @@ def pool long=900 wide=800 deep=150 stir=1 swept=off : lining
   for i 2
     box 30,deep+12,wide+60 at (i-.5)*(long+30),-deep,0
     box long,deep+12,30 at 0,-deep,(i-.5)*(wide+30)
-  // The ripples are as fine as this mesh can follow.
-  height long,wide stir*(2.3*waves((p.x*.027,5.1*t,p.z*.027),1)+1.7*waves((p.z*.031+7,5.5*t,p.x*.031),1)+.2*waves((p.x*.08,8.8*t,p.z*.08+3),1)) water res 2
+  // Directional wave trains from walls and swimmers at oblique angles, gently
+  // bent by swells, with calm lanes beside livelier patches.
+  height long,wide stir*(3.9*waves(((p.x*.97+p.z*.26+22*sfbm((p.x*.0045,t*.07,p.z*.0045),2))*.0072,2.6*t,(p.z*.97-p.x*.26)*.0040),1)+(.32+1.05*smooth(-.32,.48,sfbm((p.x*.0020,t*.06,p.z*.0020),2)))*2.65*waves(((p.x*.82-p.z*.57+18*sfbm((p.x*.0045,t*.07,p.z*.0045),2))*.0215+5,4.5*t,(p.x*.57+p.z*.82)*.0125),1)+(.22+1.15*smooth(-.28,.55,sfbm((p.x*.0032+9,t*.09,p.z*.0032+4),2)))*(.95*waves(((p.x*.91+p.z*.42-14*sfbm((p.x*.0045,t*.07,p.z*.0045),2))*.029+11,5.3*t,(p.z*.91-p.x*.42)*.018),1)+.38*waves(((p.x*.14+p.z*.99)*.038+3,6.1*t,(p.z*.14-p.x*.99)*.026),1))) _poolwater stir stir res 3
   for i if(swept,0,floor(long*wide/2000))
     x = (rnd()-.5)*long
     z = (rnd()-.5)*wide
@@ -1182,7 +1211,8 @@ def pool long=900 wide=800 deep=150 stir=1 swept=off : lining
     x = x+2*snoise((t*.8,i*7.3,0))
     z = z+2*snoise((t*.8,i*7.3,9))
     if lies
-      _flotsam at x,stir*(2.3*waves((x*.027,5.1*t,z*.027),1)+1.7*waves((z*.031+7,5.5*t,x*.031),1)+.2*waves((x*.08,8.8*t,z*.08+3),1)),z turn 0..360
+      b = 22*sfbm((x*.0045,t*.07,z*.0045),2)
+      _flotsam at x,stir*(3.9*waves(((x*.97+z*.26+b)*.0072,2.6*t,(z*.97-x*.26)*.0040),1)+(.32+1.05*smooth(-.32,.48,sfbm((x*.0020,t*.06,z*.0020),2)))*2.65*waves(((x*.82-z*.57+b*.82)*.0215+5,4.5*t,(x*.57+z*.82)*.0125),1)+(.22+1.15*smooth(-.28,.55,sfbm((x*.0032+9,t*.09,z*.0032+4),2)))*(.95*waves(((x*.91+z*.42-b*.64)*.029+11,5.3*t,(z*.91-x*.42)*.018),1)+.38*waves(((x*.14+z*.99)*.038+3,6.1*t,(z*.14-x*.99)*.026),1))),z turn 0..360
 
 // What glows in a firefly, brightly for a moment every three seconds: a few hundredths
 // of a lumen in nature; a lens that stays open for them for seconds sees much more.
