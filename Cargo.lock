@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "em-base"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "em-body"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-geo",
@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "em-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-body",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "em-evals"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-lang",
@@ -42,14 +42,14 @@ dependencies = [
 
 [[package]]
 name = "em-field"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
 ]
 
 [[package]]
 name = "em-files"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-body",
@@ -61,14 +61,14 @@ dependencies = [
 
 [[package]]
 name = "em-geo"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
 ]
 
 [[package]]
 name = "em-lang"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-field",
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "em-paint"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-field",
@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "em-post"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-render",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "em-render"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-field",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "em-scene"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-field",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "em-shade"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-field",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "em-sim"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-field",
@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "em-solid"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-geo",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "em-sound"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-scene",
@@ -155,11 +155,11 @@ dependencies = [
 
 [[package]]
 name = "em-type"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "em-web"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "em-base",
  "em-lang",
