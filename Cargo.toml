@@ -31,6 +31,14 @@ lto = "fat"
 panic = "abort"
 debug = 1
 
+# No ray ever waits for these: built for size, they take .44 MB off the program
+# and cost hundredths of a second when a film is checked, heard or exported.
+[profile.release.package]
+em-body = { opt-level = "s" }
+em-files = { opt-level = "s" }
+em-sound = { opt-level = "s" }
+em-type = { opt-level = "s" }
+
 # Fast edit loop: optimised code, incremental, no LTO.
 [profile.dev]
 opt-level = 2
