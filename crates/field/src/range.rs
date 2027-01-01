@@ -8,85 +8,202 @@ use std::sync::LazyLock;
 /// Root mean square of the slopes.
 const STEEP: f32 = 1.3;
 
+/// One mip level of `Range`: offset into `Range::h`, grid side and precomputed
+/// spline coordinate constants.
+#[derive(Copy, Clone)]
+struct Level {
+    from: i32,
+    n: i32,
+    last: i32,
+    per: f32,
+    shift: f32,
+}
+
 /// The finished piece at every size of mesh, the finest first.
 pub struct Range {
     h: Vec<f32>,
-    /// Where each level begins, and how many points are along its sides.
-    levels: Vec<(usize, usize)>,
+    levels: Vec<Level>,
+    bounds: [f32; 2],
 }
 
 impl Range {
     fn new() -> Range {
         let (side, mut h) = worn();
-        let mut levels = vec![(0, side)];
-        while let Some(&(from, n)) = levels.last().filter(|l| l.1 > 8) {
+        let bounds = h.iter().fold([f32::INFINITY, f32::NEG_INFINITY], |[lo, hi], &v| [lo.min(v), hi.max(v)]);
+        h.reserve(side * side / 3 + 64);
+        let make = |from: usize, n: usize| Level {
+            from: from as i32,
+            n: n as i32,
+            last: n as i32 - 1,
+            per: n as f32 * (1.0 / SIDE),
+            // Points of coarser levels lie in the middle of those they stand for.
+            shift: (side as f32 / n as f32).recip() * 0.5 - 0.5,
+        };
+        let mut levels = vec![make(0, side)];
+        while let Some(&lv) = levels.last().filter(|l| l.n > 8) {
+            let (from, n) = (lv.from as usize, lv.n as usize);
             let m = n / 2;
-            levels.push((h.len(), m));
-            for i in 0..m * m {
-                let (x, z) = (2 * (i % m), 2 * (i / m));
-                h.push(0.25 * [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|(a, b)| h[from + (z + b) * n + x + a]).sum::<f32>());
+            let dst = h.len();
+            levels.push(make(dst, m));
+            h.resize(dst + m * m, 0.0);
+            for z in 0..m {
+                let r0 = from + 2 * z * n;
+                let r1 = r0 + n;
+                let out = dst + z * m;
+                for x in 0..m {
+                    let x2 = 2 * x;
+                    h[out + x] = 0.25 * (h[r0 + x2] + h[r0 + x2 + 1] + h[r1 + x2] + h[r1 + x2 + 1]);
+                }
             }
         }
-        Range { h, levels }
+        Range { h, levels, bounds }
     }
 
     fn side(&self) -> usize {
-        self.levels[0].1
+        self.levels[0].n as usize
     }
 
-    /// Height and its slopes on level `l`, from the nine points around.
-    fn level(&self, x: Fx8, z: Fx8, l: Ix8) -> [Fx8; 3] {
-        let l = l.to_array().map(|l| self.levels[l as usize]);
-        let from = Ix8::from_array(l.map(|l| l.0 as i32));
-        let n = Ix8::from_array(l.map(|l| l.1 as i32));
-        let per = n.to_float() * (1.0 / SIDE);
-        // Points of coarser levels lie in the middle of those they stand for.
-        let shift = (Fx8::splat(self.side() as f32) / n.to_float()).recip() * 0.5 - 0.5;
+    /// Height (and slopes when `G`) on one mip level shared by all eight lanes.
+    #[inline(never)]
+    fn level_uniform<const G: bool>(&self, x: Fx8, z: Fx8, idx: usize) -> [Fx8; 3] {
+        let lv = self.levels[idx];
+        let start = lv.from as usize;
+        let slice = &self.h[start..start + (lv.n * lv.n) as usize];
+        let per = Fx8::splat(lv.per);
+        let shift = Fx8::splat(lv.shift);
         let (x, z) = (x * per + shift, z * per + shift);
         let (cx, cz) = (x.round(), z.round());
-        let spline = |f: Fx8| {
-            let (a, b) = (Fx8::splat(0.5) - f, f + 0.5);
-            ([a * a * 0.5, Fx8::splat(0.75) - f * f, b * b * 0.5], [-a, f * -2.0, b])
-        };
-        let ((wx, dx), (wz, dz)) = (spline(x - cx), spline(z - cz));
-        let last = n - Ix8::splat(1);
+        let (fx, fz) = (x - cx, z - cz);
+        let (ax, bx) = (Fx8::splat(0.5) - fx, fx + 0.5);
+        let wx = [ax * ax * 0.5, Fx8::splat(0.75) - fx * fx, bx * bx * 0.5];
+        let (az, bz) = (Fx8::splat(0.5) - fz, fz + 0.5);
+        let wz = [az * az * 0.5, Fx8::splat(0.75) - fz * fz, bz * bz * 0.5];
+        let last = Ix8::splat(lv.last);
+        let n = Ix8::splat(lv.n);
         let (cx, cz) = (cx.to_int(), cz.to_int());
-        let mut out = [Fx8::zero(); 3];
-        for (j, (wz, dz)) in wz.into_iter().zip(dz).enumerate() {
-            let row = from + ((cz + Ix8::splat(j as i32 - 1)) & last) * n;
-            let (mut h, mut s) = (Fx8::zero(), Fx8::zero());
-            for (i, (wx, dx)) in wx.into_iter().zip(dx).enumerate() {
-                let v = Fx8::gather(&self.h, row + ((cx + Ix8::splat(i as i32 - 1)) & last));
-                h += v * wx;
-                s += v * dx;
+        let col = [(cx + Ix8::splat(-1)) & last, cx & last, (cx + Ix8::splat(1)) & last];
+        if !G {
+            let mut out0 = Fx8::zero();
+            for j in 0..3 {
+                let row = ((cz + Ix8::splat(j as i32 - 1)) & last) * n;
+                let h = Fx8::gather(slice, row + col[0]) * wx[0]
+                    + Fx8::gather(slice, row + col[1]) * wx[1]
+                    + Fx8::gather(slice, row + col[2]) * wx[2];
+                out0 += h * wz[j];
             }
-            out[0] += h * wz;
-            out[1] += s * wz;
-            out[2] += h * dz;
+            [out0, Fx8::zero(), Fx8::zero()]
+        } else {
+            let dx = [-ax, fx * -2.0, bx];
+            let dz = [-az, fz * -2.0, bz];
+            let mut out = [Fx8::zero(); 3];
+            for j in 0..3 {
+                let row = ((cz + Ix8::splat(j as i32 - 1)) & last) * n;
+                let (mut h, mut s) = (Fx8::zero(), Fx8::zero());
+                for i in 0..3 {
+                    let v = Fx8::gather(slice, row + col[i]);
+                    h += v * wx[i];
+                    s += v * dx[i];
+                }
+                out[0] += h * wz[j];
+                out[1] += s * wz[j];
+                out[2] += h * dz[j];
+            }
+            [out[0], out[1] * per, out[2] * per]
         }
-        [out[0], out[1] * per, out[2] * per]
     }
 
-    /// Height and its slopes along x and z, as seen in samples `width` wide.
-    fn at(&self, x: Fx8, z: Fx8, width: Fx8) -> [Fx8; 3] {
-        let l = (width * (self.side() as f32 / SIDE)).max(Fx8::one()).ln() * std::f32::consts::LOG2_E;
+    /// Height (and slopes when `G`) on level `l`, from the nine points around.
+    #[inline(never)]
+    fn level<const G: bool>(&self, x: Fx8, z: Fx8, l: Ix8) -> [Fx8; 3] {
+        let arr = l.to_array();
+        if l.eq(Ix8::splat(arr[0])).bits() == 0xff {
+            return self.level_uniform::<G>(x, z, arr[0] as usize);
+        }
+        let lvs = arr.map(|k| self.levels[k as usize]);
+        let from = Ix8::from_array(lvs.map(|lv| lv.from));
+        let n = Ix8::from_array(lvs.map(|lv| lv.n));
+        let last = Ix8::from_array(lvs.map(|lv| lv.last));
+        let per = Fx8::from_array(lvs.map(|lv| lv.per));
+        let shift = Fx8::from_array(lvs.map(|lv| lv.shift));
+        let (x, z) = (x * per + shift, z * per + shift);
+        let (cx, cz) = (x.round(), z.round());
+        let (fx, fz) = (x - cx, z - cz);
+        let (ax, bx) = (Fx8::splat(0.5) - fx, fx + 0.5);
+        let wx = [ax * ax * 0.5, Fx8::splat(0.75) - fx * fx, bx * bx * 0.5];
+        let (az, bz) = (Fx8::splat(0.5) - fz, fz + 0.5);
+        let wz = [az * az * 0.5, Fx8::splat(0.75) - fz * fz, bz * bz * 0.5];
+        let (cx, cz) = (cx.to_int(), cz.to_int());
+        let col = [(cx + Ix8::splat(-1)) & last, cx & last, (cx + Ix8::splat(1)) & last];
+        if !G {
+            let mut out0 = Fx8::zero();
+            for j in 0..3 {
+                let row = from + ((cz + Ix8::splat(j as i32 - 1)) & last) * n;
+                let h = Fx8::gather(&self.h, row + col[0]) * wx[0]
+                    + Fx8::gather(&self.h, row + col[1]) * wx[1]
+                    + Fx8::gather(&self.h, row + col[2]) * wx[2];
+                out0 += h * wz[j];
+            }
+            [out0, Fx8::zero(), Fx8::zero()]
+        } else {
+            let dx = [-ax, fx * -2.0, bx];
+            let dz = [-az, fz * -2.0, bz];
+            let mut out = [Fx8::zero(); 3];
+            for j in 0..3 {
+                let row = from + ((cz + Ix8::splat(j as i32 - 1)) & last) * n;
+                let (mut h, mut s) = (Fx8::zero(), Fx8::zero());
+                for i in 0..3 {
+                    let v = Fx8::gather(&self.h, row + col[i]);
+                    h += v * wx[i];
+                    s += v * dx[i];
+                }
+                out[0] += h * wz[j];
+                out[1] += s * wz[j];
+                out[2] += h * dz[j];
+            }
+            [out[0], out[1] * per, out[2] * per]
+        }
+    }
+
+    /// Height (and slopes when `G`) along x and z, as seen in samples `width` wide.
+    fn at<const G: bool>(&self, x: Fx8, z: Fx8, width: Fx8) -> [Fx8; 3] {
+        let scaled = width * (self.side() as f32 / SIDE);
+        if scaled.most() <= 1.0 {
+            return self.level_uniform::<G>(x, z, 0);
+        }
+        let l = scaled.max(Fx8::one()).ln() * std::f32::consts::LOG2_E;
         let l = l.min(Fx8::splat(self.levels.len() as f32 - 1.001));
         let low = l.floor();
-        let (a, b) = (self.level(x, z, low.to_int()), self.level(x, z, low.to_int() + Ix8::splat(1)));
-        std::array::from_fn(|k| (l - low).mix(a[k], b[k]))
+        let frac = l - low;
+        let low_i = low.to_int();
+        let a = self.level::<G>(x, z, low_i);
+        if frac.most() == 0.0 {
+            return a;
+        }
+        let b = self.level::<G>(x, z, low_i + Ix8::splat(1));
+        if !G {
+            [frac.mix(a[0], b[0]), Fx8::zero(), Fx8::zero()]
+        } else {
+            std::array::from_fn(|k| frac.mix(a[k], b[k]))
+        }
     }
 }
 
 /// Too long to write down, but as constant as any other number here.
 static RANGE: LazyLock<Range> = LazyLock::new(Range::new);
 
+/// Conservative `[min, max]` height bounds across the worn mountain tile.
+pub(crate) fn bounds() -> [f32; 2] {
+    RANGE.bounds
+}
+
 /// Height of worn mountains in [0, 1], one of them about as wide as a unit;
 /// what is smaller than `1 / 2^detail` of that is left out. Works on x and z; y
 /// picks another range.
+#[inline(never)]
 pub fn eroded<const G: bool>(p: V3x8, width: Fx8, detail: u32) -> Noise {
     let other = p.y.floor();
     let width = width.max(Fx8::splat(em_base::power(0.5, detail as i32)));
-    let [v, gx, gz] = RANGE.at(p.x + other * 1.37, p.z - other * 0.83, width);
+    let [v, gx, gz] = RANGE.at::<G>(p.x + other * 1.37, p.z - other * 0.83, width);
     // What is left out rises and falls by about as much as slopes of this
     // steepness do over a sample.
     let lost = width * (0.3 * STEEP);

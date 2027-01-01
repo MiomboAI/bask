@@ -5,7 +5,7 @@
 //! variance that went missing is reported, so that a surface can turn lost
 //! relief into roughness and a lost pattern into partial coverage.
 
-use em_base::{Fx8, Ix8, Mx8, V3x8};
+use em_base::{Fx8, Ix8, V3x8};
 
 /// A filtered value, the variance filtered out of it and out of each of its
 /// slopes, and its gradient (zero unless asked for with `G`).
@@ -60,13 +60,13 @@ pub(crate) fn signed3(h: Ix8) -> V3x8 {
 
 /// A value in [0, 1), independent of `signed3` of the same hash.
 #[inline(always)]
-fn unit(h: Ix8) -> Fx8 {
+pub(super) fn unit(h: Ix8) -> Fx8 {
     (h * Ix8::splat(0x2c1b_3c6d)).shr::<8>().to_float() * (1.0 / 16_777_216.0)
 }
 
 /// Cell of `p`, and the position inside it.
 #[inline(always)]
-fn cell(p: V3x8) -> ([Ix8; 3], V3x8) {
+pub(super) fn cell(p: V3x8) -> ([Ix8; 3], V3x8) {
     let f = V3x8::new(p.x.floor(), p.y.floor(), p.z.floor());
     ([f.x.to_int(), f.y.to_int(), f.z.to_int()], p - f)
 }
@@ -74,7 +74,7 @@ fn cell(p: V3x8) -> ([Ix8; 3], V3x8) {
 /// Turn a point, or with `BACK` undo it. Objects are mostly boxes, and a
 /// lattice in line with their faces shows as rows.
 #[inline(always)]
-fn turned<const BACK: bool>(p: V3x8) -> V3x8 {
+pub(super) fn turned<const BACK: bool>(p: V3x8) -> V3x8 {
     // Orthonormal, with no short integer combination of its rows near an axis.
     const M: [[f32; 3]; 3] = [
         [0.788_078, -0.208_106, 0.579_331],
@@ -99,28 +99,51 @@ pub fn gradient<const G: bool>(p: V3x8) -> (Fx8, V3x8) {
     let ([ix, iy, iz], V3x8 { x, y, z }) = cell(p);
     // Quintic fade and its derivative.
     let fade = |t: Fx8| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    let dfade = |t: Fx8| t * t * 30.0 * (t * (t - 2.0) + 1.0);
     let (u, v, w) = (fade(x), fade(y), fade(z));
     let one = Ix8::splat(1);
-    let corner = |i: i32| {
-        let (cx, cy, cz) = (i & 1, i >> 1 & 1, i >> 2);
-        let pick = |b: Ix8, c: i32| if c == 1 { b + one } else { b };
-        let g = signed3(lattice_hash(pick(ix, cx), pick(iy, cy), pick(iz, cz)));
-        let d = V3x8::new(x - cx as f32, y - cy as f32, z - cz as f32);
-        (g.dot(d), g)
+    let hx0 = ix * Ix8::splat(0x27d4_eb2f);
+    let hx1 = (ix + one) * Ix8::splat(0x27d4_eb2f);
+    let hy0 = iy * Ix8::splat(0x1656_67b1);
+    let hy1 = (iy + one) * Ix8::splat(0x1656_67b1);
+    let hz0 = iz * Ix8::splat(0x9e37_79b1u32 as i32);
+    let hz1 = (iz + one) * Ix8::splat(0x9e37_79b1u32 as i32);
+    let (h00, h10, h01, h11) = (hx0 + hy0, hx1 + hy0, hx0 + hy1, hx1 + hy1);
+    let mix = |h: Ix8| {
+        let h = (h ^ h.shr::<15>()) * Ix8::splat(0x85eb_ca77u32 as i32);
+        h ^ h.shr::<13>()
     };
-    let c: [(Fx8, V3x8); 8] = std::array::from_fn(|i| corner(i as i32));
-    let lerp = |t: Fx8, a: (Fx8, V3x8), b: (Fx8, V3x8)| {
-        (t.mix(a.0, b.0), if G { V3x8::mix(a.1, b.1, t) } else { a.1 })
+    let (x1, y1, z1) = (x - 1.0, y - 1.0, z - 1.0);
+    const SCALE: f32 = 1.25;
+    if !G {
+        let dot = |h: Ix8, dx: Fx8, dy: Fx8, dz: Fx8| signed3(mix(h)).dot(V3x8::new(dx, dy, dz));
+        let x00 = u.mix(dot(h00 + hz0, x, y, z), dot(h10 + hz0, x1, y, z));
+        let x10 = u.mix(dot(h01 + hz0, x, y1, z), dot(h11 + hz0, x1, y1, z));
+        let x01 = u.mix(dot(h00 + hz1, x, y, z1), dot(h10 + hz1, x1, y, z1));
+        let x11 = u.mix(dot(h01 + hz1, x, y1, z1), dot(h11 + hz1, x1, y1, z1));
+        let y0 = v.mix(x00, x10);
+        let y1 = v.mix(x01, x11);
+        return (w.mix(y0, y1) * SCALE, V3x8::zero());
+    }
+    let dfade = |t: Fx8| t * t * 30.0 * (t * (t - 2.0) + 1.0);
+    let corner = |h: Ix8, dx: Fx8, dy: Fx8, dz: Fx8| {
+        let g = signed3(mix(h));
+        (g.dot(V3x8::new(dx, dy, dz)), g)
     };
+    let c = [
+        corner(h00 + hz0, x, y, z),
+        corner(h10 + hz0, x1, y, z),
+        corner(h01 + hz0, x, y1, z),
+        corner(h11 + hz0, x1, y1, z),
+        corner(h00 + hz1, x, y, z1),
+        corner(h10 + hz1, x1, y, z1),
+        corner(h01 + hz1, x, y1, z1),
+        corner(h11 + hz1, x1, y1, z1),
+    ];
+    let lerp = |t: Fx8, a: (Fx8, V3x8), b: (Fx8, V3x8)| (t.mix(a.0, b.0), V3x8::mix(a.1, b.1, t));
     let (x00, x10) = (lerp(u, c[0], c[1]), lerp(u, c[2], c[3]));
     let (x01, x11) = (lerp(u, c[4], c[5]), lerp(u, c[6], c[7]));
     let (y0, y1) = (lerp(v, x00, x10), lerp(v, x01, x11));
     let (n, mut g) = lerp(w, y0, y1);
-    const SCALE: f32 = 1.25;
-    if !G {
-        return (n * SCALE, V3x8::zero());
-    }
     let slope_x = w.mix(v.mix(c[1].0 - c[0].0, c[3].0 - c[2].0), v.mix(c[5].0 - c[4].0, c[7].0 - c[6].0));
     let slope_y = w.mix(x10.0 - x00.0, x11.0 - x01.0);
     g.x += slope_x * dfade(x);
@@ -130,10 +153,9 @@ pub fn gradient<const G: bool>(p: V3x8) -> (Fx8, V3x8) {
 }
 
 /// Sum of `octaves` layers of a pattern, each twice as fine as the last and
-/// `gain` times as strong. `layer` returns deviations from the pattern's mean
-/// for a position, given the share of it to keep.
+/// `gain` times as strong. `G` requests gradients; `L` requests lost variance.
 #[inline(always)]
-fn layers(
+fn layers<const G: bool, const L: bool>(
     p: V3x8,
     width: Fx8,
     octaves: u32,
@@ -144,33 +166,79 @@ fn layers(
     let mut sum = Noise::zero();
     let (mut amp, mut freq) = (1.0f32, 1.0f32);
     let mut q = turned::<false>(p);
-    for _ in 0..octaves {
+    if !width.gt(Fx8::zero()).any() {
+        for oct in 0..octaves {
+            let (n, g) = layer(q);
+            sum.v += n * amp;
+            if G {
+                sum.g += g * (amp * freq);
+            }
+            if oct + 1 < octaves {
+                q = finer(q);
+            }
+            amp *= gain;
+            freq *= 2.0;
+        }
+        if G {
+            sum.g = turned::<true>(sum.g);
+        }
+        return sum;
+    }
+    for oct in 0..octaves {
         let k = keep(width, freq);
-        let gone = (k * k).inv();
-        sum.lost += gone * (spread.value * amp * amp);
-        sum.lost_slope += gone * (spread.slope * (amp * freq).powi(2));
         if k.gt(Fx8::zero()).any() {
+            if L {
+                let gone = (k * k).inv();
+                sum.lost += gone * (spread.value * amp * amp);
+                sum.lost_slope += gone * (spread.slope * (amp * freq).powi(2));
+            }
             let (n, g) = layer(q);
             sum.v += n * k * amp;
-            sum.g += g * (k * (amp * freq));
-            q = finer(q);
+            if G {
+                sum.g += g * (k * (amp * freq));
+            }
+            if oct + 1 < octaves {
+                q = finer(q);
+            }
+        } else if L {
+            // All finer octaves are filtered out too (`gone == 1`).
+            let (mut lv, mut ls) = (0.0f32, 0.0f32);
+            for _ in oct..octaves {
+                lv += spread.value * amp * amp;
+                ls += spread.slope * (amp * freq).powi(2);
+                amp *= gain;
+                freq *= 2.0;
+            }
+            sum.lost += Fx8::splat(lv);
+            sum.lost_slope += Fx8::splat(ls);
+            break;
+        } else {
+            break;
         }
         amp *= gain;
         freq *= 2.0;
     }
-    sum.g = turned::<true>(sum.g);
+    if G {
+        sum.g = turned::<true>(sum.g);
+    }
     sum
 }
 
 /// Fractal sum of `octaves` layers of gradient noise.
 pub fn fbm<const G: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> Noise {
-    layers(p, width, octaves, gain, GRADIENT, gradient::<G>)
+    fbm_of::<G, true>(p, width, octaves, gain)
+}
+
+#[inline(never)]
+pub(crate) fn fbm_of<const G: bool, const L: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> Noise {
+    layers::<G, L>(p, width, octaves, gain, GRADIENT, gradient::<G>)
 }
 
 /// Round domes, 1 at their centres and 0 between them, scattered with a wide
 /// range of sizes: each octave halves the size and covers as much area.
+#[inline(never)]
 pub fn spots<const G: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> Noise {
-    let mut sum = layers(p, width, octaves, gain, SPOTS, |q| {
+    let mut sum = layers::<G, true>(p, width, octaves, gain, SPOTS, |q| {
         let ([ix, iy, iz], f) = cell(q);
         let h = lattice_hash(ix, iy, iz);
         // Half of the cells hold one ball that does not touch their walls.
@@ -190,8 +258,9 @@ pub fn spots<const G: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> Noi
 
 /// Fine straight scratches with random directions, fading at both ends, about
 /// one cell long and a fiftieth of that wide.
+#[inline(never)]
 pub fn scratch<const G: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> Noise {
-    let mut sum = layers(p, width, octaves, gain, SCRATCH, |q| {
+    let mut sum = layers::<G, true>(p, width, octaves, gain, SCRATCH, |q| {
         let ([ix, iy, iz], f) = cell(q);
         let h = lattice_hash(ix, iy, iz);
         // A plane through the cell meets the surface in a line.
@@ -235,27 +304,42 @@ const RIPPLES: [[f32; 5]; 8] = [
 /// Waves of water about 0, a unit long and running along x, with crests across
 /// it; `p.y` is their clock. Longer ones are faster: a unit of time takes a
 /// wave of length l on by its root over 2.5.
+#[inline(never)]
 pub fn waves<const G: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> Noise {
     let mut sum = Noise::zero();
     let (mut amp, mut freq) = (1.0f32, 1.0f32);
     for k in 0..octaves {
         let shown = keep(width, freq);
-        let gone = (shown * shown).inv();
-        sum.lost += gone * (WAVES.value * amp * amp);
-        sum.lost_slope += gone * (WAVES.slope * (amp * freq).powi(2));
         if shown.gt(Fx8::zero()).any() {
+            let gone = (shown * shown).inv();
+            sum.lost += gone * (WAVES.value * amp * amp);
+            sum.lost_slope += gone * (WAVES.slope * (amp * freq).powi(2));
             // Every octave runs a little differently.
             let (side, rate) = (if k % 2 == 0 { freq } else { -freq }, freq.sqrt());
             for [along, across, root, high, phase] in RIPPLES {
                 let (kx, kz, w) = (along * freq, across * side, root * rate);
-                let (s, c) = (p.x * kx + p.z * kz - p.y * w + (phase + k as f32 * 2.4)).sin_cos();
+                let arg = p.x * kx + p.z * kz - p.y * w + (phase + k as f32 * 2.4);
                 let high = shown * (high * amp);
-                sum.v += c * high;
                 if G {
+                    let (s, c) = arg.sin_cos();
+                    sum.v += c * high;
                     let s = s * high;
                     sum.g += V3x8::new(s * -kx, s * w, s * -kz);
+                } else {
+                    sum.v += arg.cos() * high;
                 }
             }
+        } else {
+            let (mut lv, mut ls) = (0.0f32, 0.0f32);
+            for _ in k..octaves {
+                lv += WAVES.value * amp * amp;
+                ls += WAVES.slope * (amp * freq).powi(2);
+                amp *= gain;
+                freq *= 2.0;
+            }
+            sum.lost += Fx8::splat(lv);
+            sum.lost_slope += Fx8::splat(ls);
+            break;
         }
         amp *= gain;
         freq *= 2.0;
@@ -304,68 +388,9 @@ pub fn saw(x: Fx8, width: Fx8) -> Saw {
     Saw { part, slope: k, whole, lost: (k * k).inv() * (1.0 / 12.0) }
 }
 
-pub struct Cells {
-    /// Distance to the nearest feature point.
-    pub near: Fx8,
-    /// How much further the second-nearest is: 0 where two cells meet.
-    pub gap: Fx8,
-    /// Random value in [0, 1) identifying the nearest point.
-    pub id: Fx8,
-    /// Share of all variance that was filtered out.
-    pub lost: Fx8,
-    pub g_near: V3x8,
-    pub g_gap: V3x8,
-}
 
-/// Mean, variance, and variance of the slope along one axis, with one point
-/// per unit cell. Distances have unit slope in a random direction.
-const NEAR: (f32, f32, f32) = (0.520, 0.0297, 1.0 / 3.0);
-const GAP: (f32, f32, f32) = (0.197, 0.0251, 0.754);
-pub const CELLS_VARIANCE: [f32; 3] = [NEAR.1, GAP.1, 1.0 / 12.0];
-pub const CELLS_SLOPE_VARIANCE: [f32; 2] = [NEAR.2, GAP.2];
-
-/// Worley noise with one jittered point per unit cell.
-pub fn cells<const G: bool>(p: V3x8, width: Fx8) -> Cells {
-    let keep = keep(width, 1.0);
-    let lost = (keep * keep).inv();
-    if !keep.gt(Fx8::zero()).any() {
-        let z = V3x8::zero();
-        let k = Fx8::splat;
-        return Cells { near: k(NEAR.0), gap: k(GAP.0), id: k(0.5), lost, g_near: z, g_gap: z };
-    }
-    let ([ix, iy, iz], f) = cell(turned::<false>(p));
-    let mut d1 = Fx8::splat(1e9);
-    let mut d2 = Fx8::splat(1e9);
-    let (mut v1, mut v2) = (V3x8::zero(), V3x8::zero());
-    let mut id = Ix8::splat(0);
-    for k in 0..27 {
-        let (cx, cy, cz) = (k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1);
-        let h = lattice_hash(ix + Ix8::splat(cx), iy + Ix8::splat(cy), iz + Ix8::splat(cz));
-        let j = signed3(h) * 0.5 + 0.5;
-        let d = f - V3x8::new(j.x + cx as f32, j.y + cy as f32, j.z + cz as f32);
-        let q = d.len2();
-        let first: Mx8 = q.lt(d1);
-        let second = q.lt(d2) & !first;
-        d2 = first.select(d1, second.select(q, d2));
-        d1 = first.select(q, d1);
-        if G {
-            v2 = V3x8::select(first, v1, V3x8::select(second, d, v2));
-            v1 = V3x8::select(first, d, v1);
-        }
-        id = first.select_int(h, id);
-    }
-    let (f1, f2) = (d1.max(Fx8::splat(1e-12)).sqrt(), d2.max(Fx8::splat(1e-12)).sqrt());
-    let part = |v: Fx8, mean: f32| (v - mean) * keep + mean;
-    let (g1, g2) = (v1 * (keep / f1), v2 * (keep / f2));
-    Cells {
-        near: part(f1, NEAR.0),
-        gap: part(f2 - f1, GAP.0),
-        id: part(unit(id), 0.5),
-        lost,
-        g_near: turned::<true>(g1),
-        g_gap: turned::<true>(g2 - g1),
-    }
-}
+mod cells;
+pub use cells::{cells, cells_near, Cells, CELLS_SLOPE_VARIANCE, CELLS_VARIANCE};
 
 #[cfg(test)]
 mod tests {
@@ -381,7 +406,7 @@ mod tests {
     ];
 
     /// Points spread evenly over many cells.
-    fn at(k: i32) -> V3x8 {
+    pub(super) fn at(k: i32) -> V3x8 {
         let f = |s: f64| {
             Fx8::from_array(std::array::from_fn(|i| (((k * 8 + i as i32) as f64 * s).fract() * 61.0 - 30.0) as f32))
         };
@@ -404,7 +429,7 @@ mod tests {
     }
 
     /// Mean, variance, and mean square slope along one of `axes`.
-    fn moments(n: i32, axes: [usize; 2], f: impl Fn(V3x8) -> (Fx8, V3x8)) -> (f32, f32, f32) {
+    pub(super) fn moments(n: i32, axes: [usize; 2], f: impl Fn(V3x8) -> (Fx8, V3x8)) -> (f32, f32, f32) {
         let (mut a, mut b, mut s) = (0.0f64, 0.0f64, 0.0f64);
         for k in 0..n {
             let (v, g) = f(at(k));
@@ -417,7 +442,7 @@ mod tests {
         ((a / n) as f32, (b / n - (a / n).powi(2)) as f32, (s / n) as f32)
     }
 
-    fn near(a: f32, b: f32, part: f32) -> bool {
+    pub(super) fn near(a: f32, b: f32, part: f32) -> bool {
         (a - b).abs() <= part * b.abs()
     }
 
@@ -467,18 +492,6 @@ mod tests {
     }
 
     #[test]
-    fn cells_keep_their_means() {
-        let of = |w: f32, pick: fn(Cells) -> (Fx8, V3x8)| moments(20_000, [0, 1], |p| pick(cells::<true>(p, Fx8::splat(w))));
-        let picks: [fn(Cells) -> (Fx8, V3x8); 3] = [|c| (c.near, c.g_near), |c| (c.gap, c.g_gap), |c| (c.id, V3x8::zero())];
-        for (i, pick) in picks.into_iter().enumerate() {
-            let (full, half, gone) = (of(0.0, pick), of(0.5, pick), of(2.0, pick));
-            assert!(near(half.0, full.0, 0.02) && near(gone.0, full.0, 0.02), "output {i}: {full:?} {half:?} {gone:?}");
-            assert!(near(full.1, CELLS_VARIANCE[i], 0.05), "output {i}: variance {}", full.1);
-            assert!(i == 2 || near(full.2, CELLS_SLOPE_VARIANCE[i], 0.05), "output {i}: slope variance {}", full.2);
-        }
-    }
-
-    #[test]
     fn noise_fills_its_range() {
         let (mut lo, mut hi) = (0.0f32, 0.0f32);
         for k in 0..20_000 {
@@ -488,4 +501,5 @@ mod tests {
         }
         assert!(lo < -0.7 && lo > -1.6 && hi > 0.7 && hi < 1.6, "{lo} {hi}");
     }
+
 }
