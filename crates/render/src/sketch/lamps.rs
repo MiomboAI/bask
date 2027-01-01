@@ -308,6 +308,20 @@ pub fn shone(m: &Meeting, found: &Looks, albedo: &Pair) -> Pair {
     Pair { body: whole(e.diffuse, albedo.body), gloss: whole(e.glossy, albedo.gloss) }
 }
 
+/// Look at the sun from surfaces, and what they make of its light. In water each
+/// stands for an area so many pixels wide: of ripples a point glints fully or, mostly,
+/// not at all.
+pub fn sunlit(r: &Prepared, m: &Meeting, at: (Fx8, Fx8), albedo: &Pair, pixels: f32) -> (Looks, Pair) {
+    let look = at_sun(r, m, at);
+    let mut sent = shone(m, &look, albedo);
+    if let (true, Some((dir, size))) = (m.m.ripples.is_some(), r.lights.sun_disc()) {
+        let image = m.bsdf.glint_water(V3x8::splat(dir), size, m.area(pixels).map(|side| m.faces.turning(side)));
+        let light = look.radiance * look.pdf.gt(Fx8::zero()).select(look.pdf.recip(), Fx8::zero());
+        sent.gloss = image * light / albedo.gloss.max(V3x8::gray(Fx8::splat(1e-3)));
+    }
+    (look, sent)
+}
+
 /// The sun counts as so many times as wide as it is, and as much darker: what mirrors it in
 /// waves and in drops is met by few rays.
 const WIDER: f32 = 3.0;

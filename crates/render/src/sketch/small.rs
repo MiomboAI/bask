@@ -28,9 +28,10 @@ pub fn small(r: &Prepared, places: &Places, colours: &Colours, (discs, wide): (&
         let [r, g_, b, ..] = colours.of.along(at, y);
         let all = V3x8::new(r, g_, b);
         let body = V3x8::select(some, (stuff.body * light.body + s.matte * s.share).min(all), V3x8::zero());
-        let gloss = V3x8::select(some, all - body, V3x8::zero());
-        let [body, gloss, air, albedo, p] =
-            [body, gloss, V3x8::select(some, V3x8::zero(), all), V3x8::select(some, stuff.body, V3x8::zero()), site.p].map(V3x8::to_lanes);
+        // The sun in smooth surfaces is no light of theirs, to this as to a traced picture.
+        let shine = V3x8::select(some, ((s.sun - s.matte) * (s.share * s.shines)).min(all - body), all);
+        let gloss = V3x8::select(some, all - body - shine, V3x8::zero());
+        let [body, gloss, air, albedo, p] = [body, gloss, shine, V3x8::select(some, stuff.body, V3x8::zero()), site.p].map(V3x8::to_lanes);
         let item = site.item.to_array();
         for l in 0..LANES.min(g.w - x) {
             let k = y / side * f.w + (x + l) / side;

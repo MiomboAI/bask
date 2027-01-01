@@ -40,6 +40,8 @@ pub struct Meeting<'m> {
     pub skirt: Option<(Bsdf, Fx8)>,
     slots: &'m Slots,
     group: usize,
+    /// The ways of all rays.
+    d: &'m [V3],
 }
 
 impl Bunch {
@@ -78,7 +80,7 @@ impl Bunch {
                         of.pick_lobe(Fx8::zero());
                         (Bsdf::new(&of, f.n, f.at.t, -d, over.eta), of.haze)
                     });
-                    each(&Meeting { idx, lanes, m, faces: f, over, bsdf, skirt, slots: &slots, group: k });
+                    each(&Meeting { idx, lanes, m, faces: f, over, bsdf, skirt, slots: &slots, group: k, d: &self.d });
                 }
             }
         }
@@ -109,6 +111,16 @@ impl Meeting<'_> {
     pub fn clear(&self) -> Mx8 {
         let bare = Mx8::splat(self.m.drives(Slot::Clear)) & self.bsdf.albedo().0.max_comp().lt(Fx8::splat(0.02));
         self.solid() & (self.bsdf.is_see_through() | bare)
+    }
+
+    /// The sides of the piece of the surface that is so many pixels wide to the viewer.
+    pub fn area(&self, pixels: f32) -> [V3x8; 2] {
+        let (d, n) = (V3x8::load_at(self.d, &self.idx), self.faces.ng);
+        let across = d.cross(n);
+        // Seen along the surface it has no such side: then any will do.
+        let across = V3x8::select(across.len2().gt(Fx8::splat(1e-8)), across, self.faces.at.t).norm();
+        let wide = self.faces.foot * (2.0 * pixels);
+        [across * wide, n.cross(across) * (wide / d.dot(n).abs().max(Fx8::splat(0.02)))]
     }
 
     /// The side from which light counts; zero if it may come from all around.

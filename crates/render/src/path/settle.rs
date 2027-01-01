@@ -4,6 +4,7 @@
 use super::cone::Beside;
 use super::late::ALWAYS;
 use super::scatter::{Packet, NARROW, SCATTERED, WORTHWHILE};
+use super::surface::is_opaque;
 use super::{dim, Errand, Paths, Span, Store, Tracer, NOWHERE};
 use crate::frame::{Part, Settings};
 use crate::lights::Sees;
@@ -173,7 +174,7 @@ impl Tracer<'_> {
     /// polished floor.
     pub(super) fn settle(&mut self, p: &mut Paths, k: &mut Packet) {
         let scout = self.errand == Errand::Scout(Store::Bounced);
-        if !k.is_opaque() || (self.r.bounced.is_empty() && !scout) {
+        if !is_opaque(k.m) || (self.r.bounced.is_empty() && !scout) {
             return;
         }
         let (body, _) = k.bsdf.albedo();

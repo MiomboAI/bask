@@ -58,7 +58,7 @@ pub(super) struct Arrival {
 
 /// The same while they are scattered.
 pub(super) struct Packet<'l> {
-    m: &'l Material,
+    pub m: &'l Material,
     faces: &'l Faces,
     over: &'l Crossing,
     pub idx: [u32; LANES],
@@ -115,12 +115,6 @@ impl Packet<'_> {
     /// The side from which light counts; zero if it may come from all around.
     pub fn side(&self) -> V3x8 {
         V3x8::select(self.sub | Mx8::splat(!self.m.lets_light_through()), self.outward, V3x8::zero())
-    }
-    /// Light comes from one side only, and nothing shines through (except open
-    /// water whose thin crests scatter backlit sunlight while keeping sharp
-    /// front-surface sun glints).
-    pub fn is_opaque(&self) -> bool {
-        !self.m.thin && !self.m.drives(Slot::Clear) && (!self.m.drives(Slot::Through) || self.m.ripples.is_some())
     }
     /// Whether this surface carries analytic gravity-capillary water ripples.
     pub fn has_ripples(&self) -> bool {

@@ -10,7 +10,7 @@ use em_field::{Input, Machine, CHUNK};
 use em_geo::ripples::RippleAt;
 use em_geo::{Contact, Hit};
 use em_scene::{Material, Slot, SLOTS};
-use em_shade::Surface;
+use em_shade::{Bsdf, Surface};
 use std::array::from_fn;
 use std::cell::OnceCell;
 
@@ -82,6 +82,24 @@ impl Faces {
     pub fn moved(&self, step: V3x8) -> Faces {
         let at = self.at.moved(step);
         Faces { n: V3x8::select(self.outside, at.n, -at.n), at, ..self.clone() }
+    }
+
+    /// How far the normal changes over a small `step` in the world: that of the
+    /// mesh, and that of analytic ripples by their own curvature, so that short
+    /// ones need not be looked up again and are never met at chance phases.
+    pub(crate) fn turning(&self, step: V3x8) -> V3x8 {
+        let there = self.moved(step);
+        let way = there.at.po - self.at.po;
+        let bent = -V3x8::new(
+            self.curv[0] * way.x + self.curv[1] * way.z,
+            Fx8::zero(),
+            self.curv[1] * way.x + self.curv[2] * way.z,
+        );
+        let len = bent.len();
+        let ripple = V3x8::select(len.gt(Fx8::splat(1e-7)), self.at.normal(bent) * len, V3x8::zero());
+        let ripple = V3x8::select(self.outside, ripple, -ripple);
+        let smooth = V3x8::select(self.outside, self.at.n, -self.at.n);
+        (there.n - smooth) + (ripple - self.n * ripple.dot(self.n))
     }
 
     /// Turn the shading normals towards `no`, given in object space. A side
@@ -229,6 +247,22 @@ pub(crate) fn look_up(matter: &Matter, machine: &mut Machine, m: &Material, face
         }
     }
     slots
+}
+
+/// Widest lobes in which the sun is told apart from all other light. In wider
+/// ones it is as soft as that is.
+pub(crate) const SMOOTH: f32 = 0.3;
+
+/// Light comes to it from one side only, and nothing shines through (except open
+/// water, whose thin crests scatter backlit sunlight while keeping sharp
+/// front-surface sun glints).
+pub(crate) fn is_opaque(m: &Material) -> bool {
+    !m.thin && !m.drives(Slot::Clear) && (!m.drives(Slot::Through) || m.ripples.is_some())
+}
+
+/// Where the image of the sun is light of its own, `Part::Shine`, and no gloss.
+pub(crate) fn shines(m: &Material, bsdf: &Bsdf) -> Mx8 {
+    Mx8::splat(is_opaque(m)) & !bsdf.is_rough(SMOOTH) & !bsdf.is_pure_mirror()
 }
 
 /// Inputs of the surface model for group `g` of a look-up.

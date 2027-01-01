@@ -16,6 +16,7 @@ use crate::bodies::Inside;
 use crate::camera::Projection;
 use crate::frame::Settings;
 use crate::media::offsets;
+use crate::path::surface::shines;
 use crate::prepare::Prepared;
 use em_base::{par, Fx8, Mx8, V3x8, LANES, V3};
 use em_field::Machine;
@@ -55,7 +56,7 @@ pub struct Places {
     pub stuff: Table<6>,
     pub light: Table<6>,
     /// See `Shown`.
-    pub shown: Table<11>,
+    pub shown: Table<12>,
     /// Light from all around at each of them, and what counts for that at surfaces that
     /// are not in the picture; and outside, if there are windows.
     pub around: Table<3>,
@@ -81,8 +82,8 @@ pub struct Pair {
 
 /// Light that places send out without lamps, what is known of their colour
 /// (`KNOWN`, `ALONE`, `OPEN`), what they send on of the light of the sun if
-/// nothing is in its way, the share that gets there, and what of it all is the body's
-/// and no highlight.
+/// nothing is in its way, the share that gets there, what of it all is the body's
+/// and no highlight, and whether (1, else 0) that highlight is the sun's own image.
 #[derive(Copy, Clone)]
 pub struct Shown {
     pub own: V3x8,
@@ -90,6 +91,7 @@ pub struct Shown {
     pub sun: V3x8,
     pub share: Fx8,
     pub matte: V3x8,
+    pub shines: Fx8,
 }
 
 impl Pair {
@@ -105,12 +107,13 @@ impl Pair {
 
 impl Shown {
     #[inline(always)]
-    pub fn of([r, g, b, known, x, y, z, share, u, v, w]: [Fx8; 11]) -> Shown {
-        Shown { own: V3x8::new(r, g, b), known, sun: V3x8::new(x, y, z), share, matte: V3x8::new(u, v, w) }
+    pub fn of([r, g, b, known, x, y, z, share, u, v, w, shines]: [Fx8; 12]) -> Shown {
+        Shown { own: V3x8::new(r, g, b), known, sun: V3x8::new(x, y, z), share, matte: V3x8::new(u, v, w), shines }
     }
 
-    fn columns(&self) -> [Fx8; 11] {
-        [self.own.x, self.own.y, self.own.z, self.known, self.sun.x, self.sun.y, self.sun.z, self.share, self.matte.x, self.matte.y, self.matte.z]
+    fn columns(&self) -> [Fx8; 12] {
+        let (own, sun, matte) = (self.own, self.sun, self.matte);
+        [own.x, own.y, own.z, self.known, sun.x, sun.y, sun.z, self.share, matte.x, matte.y, matte.z, self.shines]
     }
 }
 
@@ -138,7 +141,7 @@ impl Places {
         let lamps = Lamps::new(r, panes);
         let beyond = [0.0, 0.0, 0.0, BEYOND, 0.0, 0.0, 0.0, 0.0];
         let (mut sites, mut stuff, mut light) = (Table::new(g, beyond), Table::new(g, [0.0; 6]), Table::new(g, [0.0; 6]));
-        let (mut shown, mut way) = (Table::new(g, [0.0; 11]), Table::new(g, [0.0; 6]));
+        let (mut shown, mut way) = (Table::new(g, [0.0; 12]), Table::new(g, [0.0; 6]));
         let if_any = |any: bool| if any { Table::new(g, [0.0; 6]) } else { Table::empty(g) };
         let mut one = if_any(lamps.many);
         let mut windows = [(); 2].map(|_| if_any(lamps.any(Which::Windows)));
@@ -380,7 +383,7 @@ struct Part<'a> {
     top: usize,
     sites: Lines<'a, 8>,
     stuff: Lines<'a, 6>,
-    shown: Lines<'a, 11>,
+    shown: Lines<'a, 12>,
     /// Of lamps, and of windows if there are any.
     lit: Lit<'a>,
     windows: Option<Lit<'a>>,
@@ -468,7 +471,7 @@ impl Part<'_> {
                 if let (Hit::NONE, Some(skies)) = (hit.item, &skies) {
                     let sky = skies.lane(l);
                     self.sites.put_one(at, Sites::NOTHING);
-                    self.shown.put_one(at, [sky.x, sky.y, sky.z, KNOWN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+                    self.shown.put_one(at, [sky.x, sky.y, sky.z, KNOWN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
                 } else {
                     seen.rays.push(eye.at, d, 0.0, Inside::AIR);
                     seen.rays.hit.push(*hit);
@@ -542,14 +545,14 @@ impl Part<'_> {
             }
             let (mut from_sun, mut matte) = (V3x8::zero(), V3x8::zero());
             if r.lights.sun().is_some() && there.any() {
-                let look = lamps::at_sun(r, m, (u[1], u[2]));
-                let s = lamps::shone(m, &look, &albedo);
+                let (look, s) = lamps::sunlit(r, m, (u[1], u[2]), &albedo, STEP as f32);
                 matte = body * s.body;
                 from_sun = matte + gloss * s.gloss;
                 sun.ask(m, there, &look, [from_sun, V3x8::zero()]);
             }
             let known = open.select(Fx8::splat(OPEN), Fx8::splat(KNOWN));
-            self.shown.put(place, Shown { own, known, sun: from_sun, share: Fx8::zero(), matte }.columns(), m.lanes);
+            let shines = shines(m.m, &m.bsdf).select(Fx8::one(), Fx8::zero());
+            self.shown.put(place, Shown { own, known, sun: from_sun, share: Fx8::zero(), matte, shines }.columns(), m.lanes);
         });
         ways.resolve(r, machine, |i, light, left| self.lit.way.add(at(i), 0, light[0] * left));
         if let Some(lit) = &mut self.windows {

@@ -14,7 +14,7 @@ use super::cone::Beside;
 use super::late::ALWAYS;
 use super::scatter::{Arrival, Packet};
 use super::shadow::ShadowRay;
-use super::surface::{look_up, surface, Faces, Slots};
+use super::surface::{look_up, shines, surface, Faces, Slots, SMOOTH};
 use super::{dim, Errand, Paths, Tracer};
 use crate::frame::{Part, PARTS};
 use crate::matter::Sight;
@@ -24,9 +24,6 @@ use em_base::{Fx8, Mx8, V3x8, V3};
 use em_scene::{Material, Slot};
 use std::f32::consts::PI;
 
-/// Widest lobes in which the sun is told apart from all other light. In wider
-/// ones it is as soft as that is.
-const SMOOTH: f32 = 0.3;
 /// Side of the area that a sample stands for, in pixels: they are not spread so
 /// evenly that a larger one would have no overlap.
 const SIDE: f32 = 0.7;
@@ -79,28 +76,18 @@ impl Tracer<'_> {
             SIDE
         };
         for k in 0..2 {
+            if analytic_ripples {
+                for (&g, side) in active.iter().zip(&sides) {
+                    faces[g].tilt[k] = faces[g].turning(side[k] * sample_side);
+                }
+                continue;
+            }
             let mut there: Vec<Faces> = active.iter().zip(&sides).map(|(&g, side)| faces[g].moved(side[k] * sample_side)).collect();
             if has_relief {
                 look_up(&self.r.matter, &mut self.machine, m, &mut there);
             }
             for (&g, there) in active.iter().zip(there) {
-                if analytic_ripples {
-                    // Use exact analytic ripple curvature across the pixel step so
-                    // foreshortened ripples never alias finite differences or re-run `eval8`.
-                    let f = &faces[g];
-                    let dp = there.at.po - f.at.po;
-                    let dgx = f.curv[0] * dp.x + f.curv[1] * dp.z;
-                    let dgz = f.curv[1] * dp.x + f.curv[2] * dp.z;
-                    let dn_o = V3x8::new(-dgx, zero, -dgz);
-                    let len = dn_o.len();
-                    let dn_w = V3x8::select(len.gt(Fx8::splat(1e-7)), f.at.normal(dn_o) * len, V3x8::zero());
-                    let dn_w = V3x8::select(f.outside, dn_w, -dn_w);
-                    let dn_w = dn_w - f.n * dn_w.dot(f.n);
-                    let base_n = V3x8::select(f.outside, f.at.n, -f.at.n);
-                    faces[g].tilt[k] = (there.n - base_n) + dn_w;
-                } else {
-                    faces[g].tilt[k] = there.n - faces[g].n;
-                }
+                faces[g].tilt[k] = there.n - faces[g].n;
             }
         }
     }
@@ -110,11 +97,10 @@ impl Tracer<'_> {
     pub(super) fn shine(&mut self, p: &Paths, k: &mut Packet, lanes: Mx8) {
         let Some((dir, size)) = self.shining() else { return };
         let curved = (k.tilt()[0].len2() + k.tilt()[1].len2()).gt(Fx8::splat(1e-8));
-        let opaque = Mx8::splat(k.is_opaque()) & !k.bsdf.is_pure_mirror();
         // Rippling clear water reflects the sun as glints across each pixel;
         // flat panes keep their sharp mirror disc.
         let clear = k.is_clear_surface() & curved;
-        k.shines = lanes & !k.bsdf.is_rough(SMOOTH) & (opaque | clear);
+        k.shines = lanes & (shines(k.m, &k.bsdf) | clear & !k.bsdf.is_rough(SMOOTH));
         let may = k.shines & self.r.lights.sun_may_reach(k.at);
         if !may.any() {
             return;

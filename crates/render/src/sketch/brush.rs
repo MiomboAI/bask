@@ -314,8 +314,7 @@ impl Brush<'_> {
             tell(shown & known, albedo.body * light.body + V3x8::select(own, V3x8::zero(), albedo.gloss) * light.gloss);
             // The sun: where all places around agree, there is no need to ask.
             if r.lights.sun().is_some() {
-                let look = lamps::at_sun(r, m, (Fx8::zero(), Fx8::zero()));
-                let s = lamps::shone(m, &look, &Pair { body, gloss });
+                let (look, s) = lamps::sunlit(r, m, (Fx8::zero(), Fx8::zero()), &Pair { body, gloss }, 1.0);
                 let s = body * s.body + gloss * s.gloss;
                 let sure = known & (share.lt(Fx8::splat(0.001)) | share.gt(Fx8::splat(0.999)));
                 tell(shown & sure, s * share);
