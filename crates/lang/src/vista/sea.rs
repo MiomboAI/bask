@@ -16,7 +16,7 @@ use crate::place::Place;
 use crate::sizes::Measure;
 use crate::value::Val;
 use em_base::{v3, Xf, V3};
-use em_geo::terrain::{terrain, Edge};
+use em_geo::terrain::{flat_terrain, Edge};
 use em_geo::waves::{Waves, Weather};
 use em_geo::{Mesh, Shape};
 use em_scene::Water;
@@ -261,7 +261,7 @@ impl Builder<'_> {
             let unseen = if view.sees(mid, e.len) { 1.0 } else { 10.0 };
             e.len / (EDGE * view.net * to_eye.len().max(1.0) * unseen)
         };
-        let net = terrain(REACH, view.share(MOST), &|p, _| vec![0.0; p.len()], &excess);
+        let net = flat_terrain(REACH, view.share(MOST), &excess);
         let spacing = spacing(&net);
         let waves = Waves::new(&weather, v.id as u32);
         // What the material must know to go on where the net ends.

@@ -10,8 +10,9 @@ use crate::material::Mat;
 use crate::place::Place;
 use crate::sizes::counted;
 use em_base::{hash, v3, Xf, V3};
-use em_field::{at_point, Input, Program};
+use em_field::{Input, Program};
 use em_geo::terrain::{terrain, Edge};
+use std::collections::HashMap;
 
 /// Triangles at which refinement stops, whatever is still missing.
 const MOST: usize = 1_000_000;
@@ -115,29 +116,52 @@ impl Land {
         soft_stock(self.mat.stock)
     }
 
-    /// Heights as seen with samples `spacing` apart.
-    fn heights(&self, p: &[V3], spacing: impl Fn(usize) -> f32 + Copy) -> Vec<f32> {
-        let field = |f: &Program, p: &[V3]| {
-            let at = |i, k: usize| match i {
-                Input::Foot => spacing(k) * 0.25,
-                i => at_point(i, p[k], 0.0),
-            };
-            f.eval(p.len(), at).swap_remove(0).into_iter().map(counted)
-        };
+    /// Heights as seen with per-point footprint `foot` (or a single uniform
+    /// footprint when `foot.len() == 1`).
+    fn heights_foot(&self, p: &[V3], foot: &[f32]) -> Vec<f32> {
         let mut h = match &self.shape {
-            Some(f) => field(f, p).map(|h| h - self.level).collect(),
+            Some(f) => f.eval_points_foot(p, foot).into_iter().map(|h| counted(h) - self.level).collect(),
             None => vec![-self.level; p.len()],
         };
         if let Some(d) = &self.mat.displace {
             let q: Vec<V3> = p.iter().zip(&h).map(|(p, &h)| v3(p.x, h, p.z)).collect();
-            h.iter_mut().zip(field(d, &q)).for_each(|(h, d)| *h += d);
+            h.iter_mut().zip(d.eval_points_foot(&q, foot)).for_each(|(h, d)| *h += counted(d));
         }
         h
     }
 
+    /// Heights as seen with samples `spacing` apart.
+    fn heights(&self, p: &[V3], spacing: &[f32]) -> Vec<f32> {
+        let needs_foot = self.shape.as_ref().is_some_and(|f| f.reads(Input::Foot))
+            || self.mat.displace.as_ref().is_some_and(|f| f.reads(Input::Foot));
+        if needs_foot {
+            let foot: Vec<f32> = spacing.iter().map(|&s| s * 0.25).collect();
+            self.heights_foot(p, &foot)
+        } else {
+            self.heights_foot(p, &[0.0])
+        }
+    }
+
     /// Heights at some places as felt by a foot.
     pub fn over(&self, p: &[V3]) -> Vec<f32> {
-        self.heights(p, |_| FOOT)
+        self.heights_foot(p, &[FOOT * 0.25])
+    }
+
+    /// Conservative `[lo, hi]` bounds on `over()` across the rectangle `x × z`.
+    pub fn bounds(&self, x: [f32; 2], z: [f32; 2]) -> [f32; 2] {
+        let foot = [FOOT * 0.25; 2];
+        let mut h = match &self.shape {
+            Some(f) => {
+                let [lo, hi] = f.eval_bounds(x, [0.0, 0.0], z, foot);
+                [lo - self.level, hi - self.level]
+            }
+            None => [-self.level, -self.level],
+        };
+        if let Some(d) = &self.mat.displace {
+            let [dlo, dhi] = d.eval_bounds(x, h, z, foot);
+            h = [h[0] + dlo, h[1] + dhi];
+        }
+        h
     }
 
     /// Height at one place.
@@ -145,12 +169,72 @@ impl Land {
         self.over(&[v3(x, 0.0, z)])[0]
     }
 
-    /// Height at the centre of a patch of half size `r`, and the slopes of
-    /// the plane that fits it best.
-    pub fn lie(&self, x: f32, z: f32, r: f32) -> (f32, f32, f32) {
-        let p = [(-r, 0.0), (r, 0.0), (0.0, -r), (0.0, r), (0.0, 0.0)].map(|(a, b)| v3(x + a, 0.0, z + b));
-        let h = self.heights(&p, |_| r.max(FOOT));
-        (h.iter().sum::<f32>() / 5.0, (h[1] - h[0]) / (2.0 * r), (h[3] - h[2]) / (2.0 * r))
+    /// Heights and best-fit plane slopes for many `(x, z, r)` patches in one
+    /// batched field evaluation, deduplicating shared patch edge probes.
+    pub fn lies(&self, queries: &[(f32, f32, f32)]) -> Vec<(f32, f32, f32)> {
+        if queries.is_empty() {
+            return vec![];
+        }
+        let needs_foot = self.shape.as_ref().is_some_and(|f| f.reads(Input::Foot))
+            || self.mat.displace.as_ref().is_some_and(|f| f.reads(Input::Foot));
+        if queries.len() <= 8 {
+            let mut p = Vec::with_capacity(queries.len() * 5);
+            let mut foot = if needs_foot { Vec::with_capacity(queries.len() * 5) } else { vec![] };
+            for &(x, z, r) in queries {
+                p.extend([
+                    v3(x - r, 0.0, z),
+                    v3(x + r, 0.0, z),
+                    v3(x, 0.0, z - r),
+                    v3(x, 0.0, z + r),
+                    v3(x, 0.0, z),
+                ]);
+                if needs_foot {
+                    let f = r.max(FOOT) * 0.25;
+                    foot.extend([f; 5]);
+                }
+            }
+            let h = if needs_foot { self.heights_foot(&p, &foot) } else { self.heights_foot(&p, &[0.0]) };
+            return queries
+                .iter()
+                .zip(h.chunks_exact(5))
+                .map(|(&(_, _, r), h)| ((h[0] + h[1] + h[2] + h[3] + h[4]) / 5.0, (h[1] - h[0]) / (2.0 * r), (h[3] - h[2]) / (2.0 * r)))
+                .collect();
+        }
+        let mut map: HashMap<(u32, u32, u32), u32> = HashMap::with_capacity(queries.len() * 4);
+        let mut p = Vec::with_capacity(queries.len() * 4);
+        let mut foot = if needs_foot { Vec::with_capacity(queries.len() * 4) } else { vec![] };
+        let mut idx = Vec::with_capacity(queries.len() * 5);
+        for &(x, z, r) in queries {
+            let f = if needs_foot { r.max(FOOT) * 0.25 } else { 0.0 };
+            let fk = f.to_bits();
+            for (qx, qz) in [(x - r, z), (x + r, z), (x, z - r), (x, z + r), (x, z)] {
+                let key = ((qx + 0.0).to_bits(), (qz + 0.0).to_bits(), fk);
+                let id = *map.entry(key).or_insert_with(|| {
+                    let id = p.len() as u32;
+                    p.push(v3(qx, 0.0, qz));
+                    if needs_foot {
+                        foot.push(f);
+                    }
+                    id
+                });
+                idx.push(id);
+            }
+        }
+        let h = if needs_foot { self.heights_foot(&p, &foot) } else { self.heights_foot(&p, &[0.0]) };
+        queries
+            .iter()
+            .zip(idx.chunks_exact(5))
+            .map(|(&(_, _, r), c)| {
+                let (h0, h1, h2, h3, h4) = (
+                    h[c[0] as usize],
+                    h[c[1] as usize],
+                    h[c[2] as usize],
+                    h[c[3] as usize],
+                    h[c[4] as usize],
+                );
+                ((h0 + h1 + h2 + h3 + h4) / 5.0, (h1 - h0) / (2.0 * r), (h3 - h2) / (2.0 * r))
+            })
+            .collect()
     }
 }
 
@@ -209,7 +293,7 @@ impl Builder<'_> {
                 (e.len / (40.0 * px * long)).max(outline).max(shading)
             };
             let heights = |p: &[V3], s: &[f32]| {
-                l.heights(p, |k| s[k])
+                l.heights(p, s)
                     .iter()
                     .zip(p)
                     .map(|(h, p)| {

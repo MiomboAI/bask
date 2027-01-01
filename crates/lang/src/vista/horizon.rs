@@ -41,6 +41,17 @@ impl Horizon {
         s * s * ((3.0 - 2.0 * s) * self.high + MORE * far)
     }
 
+    /// Conservative `[lo, hi]` bounds on `rise()` across the rectangle `x × z`.
+    pub fn rise_bounds(&self, x: [f32; 2], z: [f32; 2]) -> [f32; 2] {
+        let cx = self.eye.x.clamp(x[0], x[1]);
+        let cz = self.eye.z.clamp(z[0], z[1]);
+        let lo = self.rise(em_base::v3(cx, 0.0, cz));
+        let fx = if (x[0] - self.eye.x).abs() >= (x[1] - self.eye.x).abs() { x[0] } else { x[1] };
+        let fz = if (z[0] - self.eye.z).abs() >= (z[1] - self.eye.z).abs() { z[0] } else { z[1] };
+        let hi = self.rise(em_base::v3(fx, 0.0, fz));
+        [lo, hi]
+    }
+
     /// What tells it from others for one camera.
     pub fn key(&self) -> u64 {
         self.high.to_bits() as u64

@@ -103,9 +103,18 @@ impl Soil<'_> {
 
     /// Height at the centre of a patch of half size `r`, and its slopes.
     fn lie(&self, x: f32, z: f32, r: f32) -> (f32, f32, f32) {
-        let Some((l, o)) = &self.land else { return (0.0, 0.0, 0.0) };
-        let (y, a, b) = l.lie(x - o.x, z - o.z, r);
-        (y + o.y + self.end.rise(v3(x, 0.0, z)), a, b)
+        self.lies(&[(x, z, r)])[0]
+    }
+
+    /// Heights at the centres of many `(x, z, r)` patches, and their slopes.
+    fn lies(&self, queries: &[(f32, f32, f32)]) -> Vec<(f32, f32, f32)> {
+        let Some((l, o)) = &self.land else { return vec![(0.0, 0.0, 0.0); queries.len()] };
+        let shifted: Vec<(f32, f32, f32)> = queries.iter().map(|&(x, z, r)| (x - o.x, z - o.z, r)).collect();
+        l.lies(&shifted)
+            .into_iter()
+            .zip(queries)
+            .map(|((y, a, b), &(x, z, _))| (y + o.y + self.end.rise(v3(x, 0.0, z)), a, b))
+            .collect()
     }
 
     /// How deep under water `p` lies, or less than nothing.
@@ -113,11 +122,18 @@ impl Soil<'_> {
         self.water.map_or(f32::NEG_INFINITY, |w| w.y + self.end.rise(p) - p.y)
     }
 
-    /// Lowest and highest place on a patch of half size `r`, as far as nine
-    /// looks tell.
-    fn span(&self, x: f32, z: f32, r: f32) -> (f32, f32) {
-        let looks: Vec<V3> = (0..9).map(|i| v3(x + r * (i % 3) as f32 - r, 0.0, z + r * (i / 3) as f32 - r)).collect();
-        self.on(&looks).iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)))
+    /// Lowest and highest places on many patches `(x, z, half)` in one batch.
+    fn spans(&self, queries: &[(f32, f32, f32)]) -> Vec<(f32, f32)> {
+        let mut looks = Vec::with_capacity(queries.len() * 9);
+        for &(x, z, r) in queries {
+            for i in 0..9 {
+                looks.push(v3(x + r * (i % 3) as f32 - r, 0.0, z + r * (i / 3) as f32 - r));
+            }
+        }
+        self.on(&looks)
+            .chunks_exact(9)
+            .map(|pts| pts.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y))))
+            .collect()
     }
 
     /// `p` lifted onto the land.
@@ -151,8 +167,13 @@ pub struct Pose {
 
 /// Everything the camera does during a shot, as far as detail depends on it.
 pub struct Viewpoint {
-    /// Lens positions, unit directions and half the angle across the corners.
-    poses: Vec<(V3, V3, f32)>,
+    /// Lens positions, unit directions, half the angle across the corners,
+    /// and its precomputed cosine and sine.
+    poses: Vec<(V3, V3, f32, f32, f32)>,
+    /// Deduplicated poses with precomputed `cos_h * cos_h` for `sees()`.
+    unique_poses: Vec<(V3, V3, f32, f32, f32, f32)>,
+    /// Deduplicated lens positions for `nearest()`.
+    unique_eyes: Vec<V3>,
     /// Width of the pupil and distance of what is sharp at each of them, cm.
     lens: Vec<(f32, f32)>,
     /// Smallest angle a pixel covers in a picture `PIXELS` wide.
@@ -178,16 +199,25 @@ const BLOT: f32 = 0.025;
 impl Viewpoint {
     /// Nothing below the angle `least` is wanted of land and water.
     pub fn new(poses: impl Iterator<Item = Pose>, aspect: f32, haze: Option<&Haze>, least: f32) -> Viewpoint {
-        let (mut all, mut lens, mut pixel) = (vec![], vec![], f32::INFINITY);
+        let (mut all, mut unique_poses, mut unique_eyes, mut lens, mut pixel) = (vec![], vec![], vec![], vec![], f32::INFINITY);
         for p in poses {
             let tan = 18.0 / p.focal;
             // Handheld cameras stray a little from their path.
-            all.push((p.eye, p.dir.norm(), (tan * (1.0 + 1.0 / (aspect * aspect)).sqrt()).atan() * 1.06 + 0.02));
+            let half = (tan * (1.0 + 1.0 / (aspect * aspect)).sqrt()).atan() * 1.06 + 0.02;
+            let (sin_h, cos_h) = half.sin_cos();
+            let dir = p.dir.norm();
+            all.push((p.eye, dir, half, cos_h, sin_h));
+            if !unique_poses.iter().any(|&(e, d, h, _, _, _)| e == p.eye && d == dir && h == half) {
+                unique_poses.push((p.eye, dir, half, cos_h, sin_h, cos_h * cos_h));
+            }
+            if !unique_eyes.contains(&p.eye) {
+                unique_eyes.push(p.eye);
+            }
             lens.push((0.1 * p.focal / p.fstop, p.focus));
             pixel = pixel.min(2.0 * tan / PIXELS);
         }
         let haze = haze.map_or(0.0, |h| (h.scatter + h.absorb).luma());
-        Viewpoint { poses: all, lens, pixel, net: pixel.max(least), haze }
+        Viewpoint { poses: all, unique_poses, unique_eyes, lens, pixel, net: pixel.max(least), haze }
     }
 
     /// How many triangles even water may have that has at most `most` in a film: as many for each pixel.
@@ -230,8 +260,19 @@ impl Viewpoint {
     }
 
     /// From `p` to the nearest the lens ever comes.
+    #[inline(always)]
     pub fn nearest(&self, p: V3) -> V3 {
-        self.poses.iter().map(|q| q.0 - p).min_by(|a, b| a.len2().total_cmp(&b.len2())).expect("a shot has instants")
+        let mut best = self.unique_eyes[0] - p;
+        let mut best_d2 = best.len2();
+        for &eye in &self.unique_eyes[1..] {
+            let v = eye - p;
+            let d2 = v.len2();
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best = v;
+            }
+        }
+        best
     }
 
     pub fn distance(&self, p: V3) -> f32 {
@@ -248,17 +289,57 @@ impl Viewpoint {
         self.poses.iter().fold(V3::ZERO, |s, q| s + q.0) / self.poses.len() as f32
     }
 
-    /// Can anything within `r` of `p` ever be in the picture?
-    pub fn sees(&self, p: V3, r: f32) -> bool {
-        self.poses.iter().any(|&(eye, dir, half)| {
+    /// Distance from `p` to the nearest lens if `p` itself is visible, else `None`.
+    #[inline(always)]
+    pub fn seen_distance(&self, p: V3) -> Option<f32> {
+        if self.unique_poses.len() == 1 && self.unique_eyes.len() == 1 {
+            let (eye, dir, half, cos_h, _, cos2) = self.unique_poses[0];
             let v = p - eye;
-            let d = v.len();
-            d <= r || (v.dot(dir) / d).clamp(-1.0, 1.0).acos() < half + (r / d).min(1.0).asin()
-        })
+            let d2 = v.len2();
+            if d2 == 0.0 || half >= std::f32::consts::PI {
+                return Some(d2.sqrt());
+            }
+            let lhs = v.dot(dir);
+            let rhs2 = cos2 * d2;
+            let hit = if cos_h >= 0.0 {
+                lhs > 0.0 && lhs * lhs > rhs2
+            } else {
+                lhs >= 0.0 || lhs * lhs < rhs2
+            };
+            return hit.then(|| d2.sqrt());
+        }
+        self.sees(p, 0.0).then(|| self.nearest(p).len())
+    }
+
+    /// Can anything within `r` of `p` ever be in the picture?
+    #[inline(always)]
+    pub fn sees(&self, p: V3, r: f32) -> bool {
+        let r2 = r * r;
+        for &(eye, dir, half, cos_h, sin_h, cos2) in &self.unique_poses {
+            let v = p - eye;
+            let d2 = v.len2();
+            if d2 <= r2 || half >= std::f32::consts::PI {
+                return true;
+            }
+            if half > std::f32::consts::FRAC_PI_2 && r2 >= d2 * (1.0 - cos2) {
+                return true;
+            }
+            let lhs = v.dot(dir) + sin_h * r;
+            let rhs2 = cos2 * (d2 - r2);
+            let hit = if cos_h >= 0.0 {
+                lhs > 0.0 && lhs * lhs > rhs2
+            } else {
+                lhs >= 0.0 || lhs * lhs < rhs2
+            };
+            if hit {
+                return true;
+            }
+        }
+        false
     }
 
     fn key(&self) -> u64 {
-        let nums = |q: &(V3, V3, f32)| [q.0.x, q.0.y, q.0.z, q.1.x, q.1.y, q.1.z, q.2];
+        let nums = |q: &(V3, V3, f32, f32, f32)| [q.0.x, q.0.y, q.0.z, q.1.x, q.1.y, q.1.z, q.2];
         let lens = self.lens.iter().flat_map(|l| [l.0, l.1]).chain([self.haze]);
         self.poses.iter().flat_map(nums).chain(lens).chain([self.net]).fold(self.pixel.to_bits() as u64, |k, v| hash::combine64(k, v.to_bits() as u64))
     }
@@ -374,5 +455,35 @@ impl Builder<'_> {
         let made = make(self);
         self.cache.grain.leeway = leeway;
         made
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::hash::Rng;
+
+    #[test]
+    fn viewpoint_sees_matches_trig_formula() {
+        let mut rng = Rng::new(7);
+        for focal in [8.0f32, 14.0, 28.0, 50.0, 100.0] {
+            let eye = v3(1.0, 2.0, 3.0);
+            let dir = v3(0.3, -0.2, -0.9).norm();
+            let view = Viewpoint::new([Pose { eye, dir, focal, fstop: 4.0, focus: 100.0 }].into_iter(), 1.5, None, 0.0);
+            let (_, _, half, _, _) = view.poses[0];
+            for _ in 0..2000 {
+                let p = v3(rng.range(-50.0, 50.0), rng.range(-50.0, 50.0), rng.range(-50.0, 50.0));
+                let r = rng.range(0.0, 25.0);
+                let v = p - eye;
+                let d = v.len();
+                let angle = (v.dot(dir) / d).clamp(-1.0, 1.0).acos();
+                let limit = half + (r / d).min(1.0).asin();
+                if (angle - limit).abs() < 1e-4 {
+                    continue;
+                }
+                let want = d <= r || angle < limit;
+                assert_eq!(view.sees(p, r), want, "focal={focal} p={p:?} r={r} angle={angle} limit={limit}");
+            }
+        }
     }
 }
