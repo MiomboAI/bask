@@ -285,9 +285,10 @@ impl Builder<'_> {
         }
         let soil = Soil::of(&vistas, now.view);
         let mut feet: Vec<land::Footprint> = vec![];
+        let soft = soil.land.is_some_and(|(l, _)| l.soft().is_some());
         // Collect grounded stones and trunks already placed on soft ground so
         // loose sand and snow can settle or drift around their bases.
-        if soil.land.is_some_and(|(l, _)| l.soft().is_some()) {
+        if soft {
             for p in &g.pieces {
                 let b = p.shape.bounds().transformed(&p.xf);
                 let sz = b.size();
@@ -319,16 +320,17 @@ impl Builder<'_> {
                 }
             }
         }
-        // Raise sown crops, water, and falling things first so individual nearby
-        // sown trunks and boulders also mould soft snow or sand terrain.
+        let wind = [now.wind.dir.x, now.wind.dir.z];
+        // Soft ground is raised when all stands on it, trunks and boulders that were sown too, and
+        // goes to the place that it has in the film.
         let mut lands = vec![];
         for v in &vistas {
-            if matches!(v.wish, Wish::Land(_)) {
-                lands.push(v);
+            if soft && matches!(v.wish, Wish::Land(_)) {
+                lands.push((g.pieces.len(), v));
                 continue;
             }
             let mut raise = |b: &mut Self| match &v.wish {
-                Wish::Land(_) => Ok(()),
+                Wish::Land(l) => b.raise_land(l, v, &soil.end, now.view, &[], wind).map(|p| g.pieces.push(p)),
                 Wish::Sea(s) => b.raise_sea(s, v, &soil, now).map(|p| g.pieces.extend(p)),
                 Wish::Sown(s) => b.in_full(|b| b.raise_sown(s, v, &soil, now, g, &mut feet)),
                 Wish::Falling(f) => b.in_full(|b| b.raise_falling(f, v, &soil, now, g)),
@@ -347,11 +349,9 @@ impl Builder<'_> {
             });
             feet.truncate(96);
         }
-        let wd = now.wind.dir;
-        let wind = [wd.x, wd.z];
-        for v in lands {
+        for (k, (place, v)) in lands.into_iter().enumerate() {
             let mut raise = |b: &mut Self| match &v.wish {
-                Wish::Land(l) => b.raise_land(l, v, &soil.end, now.view, &feet, wind).map(|p| g.pieces.push(p)),
+                Wish::Land(l) => b.raise_land(l, v, &soil.end, now.view, &feet, wind).map(|p| g.pieces.insert(place + k, p)),
                 _ => Ok(()),
             };
             match &v.by {
