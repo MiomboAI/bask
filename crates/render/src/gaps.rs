@@ -13,8 +13,8 @@ use crate::matter::Matter;
 use crate::openings::{Opening, Openings, Pane};
 use crate::view::View;
 use em_base::hash::Rng;
-use em_base::{par, Fx8, LANES, V3};
-use em_geo::{Hit, Ray};
+use em_base::{par, Fx8, Mx8, V3x8, LANES, V3};
+use em_geo::{Hit, Ray, Rays};
 use std::array::from_fn;
 use std::f32::consts::{PI, TAU};
 
@@ -135,12 +135,18 @@ fn through(matter: &Matter, looks: &[Look]) -> Vec<Pane> {
 /// Is most of the sky in sight from `p`? A few looks tell.
 pub fn is_open(matter: &Matter, p: V3) -> bool {
     const LOOKS: usize = 64;
-    let sky = (0..LOOKS).filter(|i| {
-        let (up, turn) = (1.0 - (2 * i + 1) as f32 / LOOKS as f32, *i as f32 * 2.399_963);
+    let dir = |i: usize| {
+        let (up, turn) = (1.0 - (2 * i + 1) as f32 / LOOKS as f32, i as f32 * 2.399_963);
         let flat = (1.0 - up * up).sqrt();
-        way(matter, p, V3::new(flat * turn.cos(), up, flat * turn.sin())).is_infinite()
-    });
-    sky.count() as f32 > OPEN * LOOKS as f32
+        V3::new(flat * turn.cos(), up, flat * turn.sin())
+    };
+    let mut sky = 0usize;
+    for base in (0..LOOKS).step_by(LANES) {
+        let d = V3x8::from_lanes(|l| dir(base + l));
+        let hits = wall8(matter, p, d, Mx8::first(LANES));
+        sky += hits.iter().filter(|h| h.item == Hit::NONE).count();
+    }
+    sky as f32 > OPEN * LOOKS as f32
 }
 
 fn open(panes: &[Pane]) -> Openings {
@@ -174,6 +180,29 @@ fn wall(matter: &Matter, o: V3, d: V3) -> Hit {
     }
 }
 
+/// The first thing that stops light, for eight directions side by side.
+fn wall8(matter: &Matter, o: V3, d: V3x8, active: Mx8) -> [Hit; LANES] {
+    let mut rays = Rays { o: V3x8::splat(o), d, tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) }.only(active);
+    let mut hits = [Hit::MISS; LANES];
+    while rays.lanes().any() {
+        let got = matter.world.hit_together(rays, Fx8::zero());
+        let mut more = 0u32;
+        let mut tmin = [0.0f32; LANES];
+        for l in rays.lanes().each() {
+            hits[l] = got[l];
+            if got[l].item != Hit::NONE && matter.lets_by(got[l].item) {
+                more |= 1 << l;
+                tmin[l] = got[l].t * 1.000_01 + 1e-3;
+            }
+        }
+        if more == 0 {
+            break;
+        }
+        rays = Rays { tmin: Fx8::from_array(tmin), ..rays }.only(Mx8::from_bits(more));
+    }
+    hits
+}
+
 /// Way to it.
 fn way(matter: &Matter, o: V3, d: V3) -> f32 {
     let h = wall(matter, o, d);
@@ -182,8 +211,20 @@ fn way(matter: &Matter, o: V3, d: V3) -> f32 {
 
 impl<'a> Look<'a> {
     fn new(matter: &Matter, from: V3, ways: &'a [(V3, f32)]) -> Look<'a> {
-        let dist: Vec<f32> = ways.iter().map(|w| way(matter, from, w.0)).collect();
-        let sky = ways.iter().zip(&dist).filter(|w| w.1.is_infinite()).map(|w| w.0 .1).sum();
+        let mut dist = Vec::with_capacity(ways.len());
+        let mut sky = 0.0f32;
+        for chunk in ways.chunks(LANES) {
+            let d = V3x8::from_lanes(|l| chunk[l.min(chunk.len() - 1)].0);
+            let hits = wall8(matter, from, d, Mx8::first(chunk.len()));
+            for (h, w) in hits.iter().zip(chunk) {
+                if h.item == Hit::NONE {
+                    dist.push(f32::INFINITY);
+                    sky += w.1;
+                } else {
+                    dist.push(h.t);
+                }
+            }
+        }
         Look { from, ways, dist, sky }
     }
 
@@ -257,8 +298,9 @@ impl<'a> Look<'a> {
             next += 1;
         }
         let bits = |around: &[usize]| {
-            let hits: Vec<Hit> = around.iter().map(|&i| wall(matter, self.from, self.ways[i].0)).collect();
-            let at = matter.world.contact(from_fn(|l| &hits[l.min(hits.len() - 1)]), Fx8::zero());
+            let d = V3x8::from_lanes(|l| self.ways[around[l.min(around.len() - 1)]].0);
+            let hits = wall8(matter, self.from, d, Mx8::first(around.len()));
+            let at = matter.world.contact(from_fn(|l| &hits[l.min(around.len() - 1)]), Fx8::zero());
             let bit = |(l, &i): (usize, &usize)| {
                 let (p, n, (d, size)) = (at.p.lane(l), at.ng.lane(l), self.ways[i]);
                 Bit { p, n: if n.dot(d) > 0.0 { n } else { -n }, weight: size / self.dist[i].max(1.0), next: row[i] == 1 }
@@ -301,8 +343,17 @@ impl<'a> Look<'a> {
     /// The part of a rectangle behind which the sky shows, on a fine lattice.
     fn edges(&self, matter: &Matter, p: Pane) -> Option<Pane> {
         let at = |k: usize| (2.0 * k as f32 + 1.0) / FINE as f32 - 1.0;
-        let open = |i: &usize| way(matter, self.from, (p.at(at(i % FINE), at(i / FINE)) - self.from).norm()).is_infinite();
-        let cells: Vec<usize> = (0..FINE * FINE).filter(open).collect();
+        let dir = |i: usize| (p.at(at(i % FINE), at(i / FINE)) - self.from).norm();
+        let mut cells: Vec<usize> = vec![];
+        for base in (0..FINE * FINE).step_by(LANES) {
+            let d = V3x8::from_lanes(|l| dir(base + l));
+            let hits = wall8(matter, self.from, d, Mx8::first(LANES));
+            for (l, h) in hits.iter().enumerate() {
+                if h.item == Hit::NONE {
+                    cells.push(base + l);
+                }
+            }
+        }
         let span = |along: &dyn Fn(usize) -> usize| {
             let (lo, hi) = (cells.iter().map(|&i| along(i)).min()?, cells.iter().map(|&i| along(i)).max()?);
             Some((at(lo) - 1.0 / FINE as f32, at(hi) + 1.0 / FINE as f32))
@@ -523,5 +574,33 @@ mod tests {
     fn the_open_has_no_windows() {
         let field = [wall(v3(-1e4, -20.0, -1e4), v3(1e4, 0.0, 1e4)), wall(v3(-100.0, 0.0, -100.0), v3(100.0, 200.0, 100.0))];
         assert!(seen(&field, v3(300.0, 150.0, 400.0), V3::ZERO).is_empty());
+    }
+
+    #[test]
+    fn eight_wall_rays_match_single_rays_past_panes() {
+        let mut items = hall().to_vec();
+        // A pane that light goes through across one window.
+        let mut pane = wall(v3(-318.0, 90.0, -300.0), v3(-312.0, 220.0, -180.0));
+        pane.materials = vec![Arc::new(Material { slots: vec![em_scene::Slot::Clear], ..Material::default() })];
+        items.push(pane);
+        let matter = Matter::new(items.iter(), 0.0, |_| false);
+        let o = v3(0.0, 150.0, -240.0);
+        let dirs = [
+            v3(-1.0, 0.0, 0.0),
+            v3(-1.0, 0.1, 0.05).norm(),
+            v3(-1.0, -0.5, 0.0).norm(),
+            v3(1.0, 0.0, 0.0),
+            v3(0.2, 0.8, 0.1).norm(),
+            v3(0.0, 1.0, 0.0),
+        ];
+        let d = V3x8::from_lanes(|l| dirs[l.min(dirs.len() - 1)]);
+        let got = wall8(&matter, o, d, Mx8::first(dirs.len()));
+        for (l, dir) in dirs.iter().enumerate() {
+            let want = super::wall(&matter, o, *dir);
+            assert_eq!(got[l].item, want.item, "lane {l}");
+            if want.item != Hit::NONE {
+                assert!((got[l].t - want.t).abs() < 1e-3, "lane {l}: {} vs {}", got[l].t, want.t);
+            }
+        }
     }
 }

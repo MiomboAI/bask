@@ -137,24 +137,36 @@ impl Order<'_> {
         let mut cache = ShotCache::new(Some(still), ((w * h * self.frames.len()) as f32 * spp) as u64);
         let mut letters = self.frames.iter().map(|f| stage.titles(*f)).collect::<Result<Vec<_>, _>>()?;
         let free = letters.iter().flatten().any(|t| t.is_free());
-        let mut to_meter = Moments::new(stage, self.film.frames(self.shot))?;
-        // Where one picture of a shot tells the meter all, that may be the one
-        // asked for. For a sketch it is enough that the light stays the same.
-        let tells = if way == Way::Sketch { self.steady } else { to_meter.show_in_any((w * h) as f32 * spp) };
-        let alone = self.frames.len() == 1 && self.part.is_empty() && tells && !self.film.shots[self.shot].flies();
-        let metered = if alone && !free {
-            None
+        // A lone steady sketch meters its own frame, so the other moments are never built.
+        let quick_alone = way == Way::Sketch
+            && self.frames.len() == 1
+            && self.part.is_empty()
+            && self.steady
+            && !self.film.shots[self.shot].flies()
+            && !free;
+        let (metered, mut middle) = if quick_alone {
+            (None, None)
         } else {
-            match Metered::by(&mut to_meter, stage, w as f32 / h as f32, free, &mut cache, see)? {
-                Ok(metered) => {
-                    metered.settle(letters.iter_mut().flatten());
-                    Some(metered.exposure)
+            let mut to_meter = Moments::new(stage, self.film.frames(self.shot))?;
+            // Where one picture of a shot tells the meter all, that may be the one
+            // asked for. For a sketch it is enough that the light stays the same.
+            let tells = if way == Way::Sketch { self.steady } else { to_meter.show_in_any((w * h) as f32 * spp) };
+            let alone = self.frames.len() == 1 && self.part.is_empty() && tells && !self.film.shots[self.shot].flies();
+            let metered = if alone && !free {
+                None
+            } else {
+                match Metered::by(&mut to_meter, stage, w as f32 / h as f32, free, &mut cache, see)? {
+                    Ok(metered) => {
+                        metered.settle(letters.iter_mut().flatten());
+                        Some(metered.exposure)
+                    }
+                    Err(lack) => return Ok(Err(lack)),
                 }
-                Err(lack) => return Ok(Err(lack)),
-            }
+            };
+            // Mostly the middle of the shot is what is asked for, and that is made.
+            let middle = Some(to_meter.middle()).filter(|m| self.frames.contains(&m.0));
+            (metered, middle)
         };
-        // Mostly the middle of the shot is what is asked for, and that is made.
-        let mut middle = Some(to_meter.middle()).filter(|m| self.frames.contains(&m.0));
         if self.exact.is_some() {
             cache = ShotCache::exact(Some(still));
         }
@@ -233,18 +245,21 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, Wrong> {
         // Times are told as they are asked for.
         let from = if args.on("shot") { 0.0 } else { film.before(s) };
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
-        let survey = stage.survey().map_err(|e| source.report(e))?;
         // A card has nothing in it that was filmed.
         let filmed = !film.shots[s].card;
-        for c in complaints(&survey).iter().filter(|_| filmed) {
-            answer.remark(format!("! shot {}: {c}", s + 1));
-        }
+        let steady = {
+            let survey = stage.survey_for_look().map_err(|e| source.report(e))?;
+            for c in complaints(&survey).iter().filter(|_| filmed) {
+                answer.remark(format!("! shot {}: {c}", s + 1));
+            }
+            survey.steady
+        };
         let mut frames: Vec<usize> = moments.iter().map(|t| ((t * film.fps) as usize).min(frames - 1)).collect();
         if film.shots[s].flies() {
             // Light that has come is added up, picture after picture.
             frames.sort_unstable();
         }
-        let order = Order { film, shot: s, frames, size, part: &part, raw: args.on("raw"), exact: args.num("exact"), steady: survey.steady };
+        let order = Order { film, shot: s, frames, size, part: &part, raw: args.on("raw"), exact: args.num("exact"), steady };
         let first = if quick { Way::Sketch } else { Way::Trace(args.num("spp").expect("has a default")) };
         let shown = match order.fill(&mut stage, first, answer).map_err(|e| source.report(e))? {
             Ok(shown) => {

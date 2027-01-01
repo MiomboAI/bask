@@ -288,6 +288,7 @@ impl ShotCache {
     fn surroundings(&mut self, env: &Env, roughly: bool) -> Outside {
         match env {
             Env::Uniform(c) if c.max_comp() <= 0.0 => Outside::default(),
+            Env::Uniform(c) if roughly => Outside { env: Some(Arc::new(EnvMap::uniform(*c))), ..Outside::default() },
             Env::Uniform(c) => Outside { env: Some(Arc::new(EnvMap::paint(4, 2, |_| V3x8::splat(*c)))), ..Outside::default() },
             Env::Sky(s) => {
                 // The wind only shifts what has been painted already.

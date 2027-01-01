@@ -980,6 +980,17 @@ impl Stage<'_> {
     /// What the camera sees at the start and at the end of the shot, what
     /// lights it and what happens in it.
     pub fn survey(&mut self) -> Fallible<Survey> {
+        self.survey_inner(true)
+    }
+
+    /// The same with only what `look` checks before drawing: framing, clashes,
+    /// footing, lamps and whether the light stays steady. Outlines that touch,
+    /// material colour names and window directions are left out.
+    pub fn survey_for_look(&mut self) -> Fallible<Survey> {
+        self.survey_inner(false)
+    }
+
+    fn survey_inner(&mut self, full: bool) -> Fallible<Survey> {
         let first_inst = self.instant(0.0, None)?;
         let static_shot = !first_inst.timed
             && !first_inst.fades
@@ -991,7 +1002,7 @@ impl Stage<'_> {
             && first_inst.scene.volumes.is_empty()
             && !first_inst.scene.items.iter().any(|i| i.materials.iter().any(|m| m.program.reads(Input::Time)));
         if static_shot {
-            return Ok(self.survey_static(first_inst));
+            return Ok(self.survey_static(first_inst, full));
         }
         let first = self.still_from(0.0, first_inst);
         let middle = (self.film.frames(self.shot) / 2) as f32 / self.film.fps;
@@ -1000,7 +1011,7 @@ impl Stage<'_> {
         let [first, others @ ..] = &stills;
         let view = Picture::new(&first.scene, self.aspect());
         let all = gathered(&first.things);
-        let sights = view.sights(&all);
+        let sights = view.sights_with(&all, |_| full);
         let dropped: HashSet<&str> = self.acts().iter().filter(|a| a.falls()).map(|a| a.thing.name.as_str()).collect();
         // Where nothing moves one look will do. Where only the camera moves, the ray index is shared.
         let same_items = |a: &Scene, b: &Scene| {
@@ -1015,7 +1026,7 @@ impl Stage<'_> {
             } else {
                 Picture::new(&others[1].scene, self.aspect())
             };
-            pic.sights_with(&gathered(&others[1].things), |l| dropped.contains(l.name.as_str()))
+            pic.sights_with(&gathered(&others[1].things), |l| full && dropped.contains(l.name.as_str()))
         };
         // Halfway is only asked whether anything missed at the ends shows in the middle.
         let shown_at_ends = |name: &str| sights.iter().chain(&later).any(|s| s.name == name && s.shows());
@@ -1045,14 +1056,19 @@ impl Stage<'_> {
         let lamps = set_up.chain(survey::shining(first_names).into_iter().map(|name| Lamp { name, from: None })).collect();
         let things = first_names.values().any(|n| !n.solid.group.pieces.is_empty() && n.solid.group.vistas.is_empty());
         let adrift = self.adrift(&stills[0], &seen);
+        let lighting = if full {
+            survey::lighting(&view, self.place.as_ref(), || survey::points(first_names, &self.rig.speaks_of(first_names)), lamps)
+        } else {
+            Lighting { sun: None, sky: None, place: None, lamps }
+        };
 
         Ok(Survey {
             things,
-            lighting: survey::lighting(&view, self.place.as_ref(), || survey::points(first_names, &self.rig.speaks_of(first_names)), lamps),
+            lighting,
             steady: stills[1..].iter().all(|s| s.scene.is_lit_as(&stills[0].scene)),
             collisions: survey::collisions(first_names),
             adrift,
-            touching: outlines::touching(first_names, camera, self.aspect()),
+            touching: if full { outlines::touching(first_names, camera, self.aspect()) } else { vec![] },
             buried_in: survey::buries(first_names, camera.xf[0].o),
             cramped: self.rig.cramped(),
             aimed: self.rig.aimed(),
@@ -1066,7 +1082,7 @@ impl Stage<'_> {
 
     /// Survey of a shot in which geometry, lights and materials do not change over time:
     /// laid out once and viewed from the three camera poses without copying the scene.
-    fn survey_static(&self, mut inst: Instant) -> Survey {
+    fn survey_static(&self, mut inst: Instant, full: bool) -> Survey {
         let Shot { start, dur, .. } = self.film.shots[self.shot];
         let middle = (self.film.frames(self.shot) / 2) as f32 / self.film.fps;
         let cam0 = inst.rig.camera(0.0, &inst.rig, 0.0, [V3::ZERO; 2]);
@@ -1081,7 +1097,7 @@ impl Stage<'_> {
         let own = self.own();
         let all = gathered_shown(&inst.names, !matches!(own, Own::All));
         let view = Picture::new(&inst.scene, self.aspect());
-        let sights = view.sights(&all);
+        let sights = view.sights_with(&all, |_| full);
         let later = if cam_end == cam0 && steady {
             sights.clone()
         } else {
@@ -1100,9 +1116,13 @@ impl Stage<'_> {
         let lamps = set_up.chain(survey::shining(&inst.names).into_iter().map(|name| Lamp { name, from: None })).collect();
         let things = inst.names.values().any(|n| !n.solid.group.pieces.is_empty() && n.solid.group.vistas.is_empty());
         let adrift = self.adrift_names(&inst.names, &seen);
-        let lighting = survey::lighting(&view, self.place.as_ref(), || survey::points(&inst.names, &self.rig.speaks_of(&inst.names)), lamps);
+        let lighting = if full {
+            survey::lighting(&view, self.place.as_ref(), || survey::points(&inst.names, &self.rig.speaks_of(&inst.names)), lamps)
+        } else {
+            Lighting { sun: None, sky: None, place: None, lamps }
+        };
         let collisions = survey::collisions(&inst.names);
-        let touching = outlines::touching(&inst.names, &cam0, self.aspect());
+        let touching = if full { outlines::touching(&inst.names, &cam0, self.aspect()) } else { vec![] };
         let buried_in = survey::buries(&inst.names, cam0.xf[0].o);
         drop(view);
         Survey {
@@ -1320,11 +1340,28 @@ impl Stage<'_> {
     }
 
     pub fn scene_between(&mut self, open: f32, close: f32) -> Fallible<Scene> {
-        let (first, last) = (self.instant(open, Some(close - open))?, self.instant(close, None)?);
+        let first = self.instant(open, Some(close - open))?;
+        let static_shot = !first.timed
+            && !first.fades
+            && !self.has_sims
+            && !first.has_vistas
+            && self.camera.is_none()
+            && self.place.as_ref().is_none_or(|p| p.shades.is_empty());
+        let start = self.film.shots[self.shot].start;
+        if static_shot {
+            let mut a = first.scene;
+            if let Some(wind) = &self.breeze {
+                stir(&mut a.items, wind, &self.viewpoint, [open, close].map(|t| start + t));
+            }
+            let drift = [self.rig.drift(&first.names, &self.first); 2];
+            a.camera = first.rig.camera(open, &first.rig, close, drift);
+            a.time = (a.time + (start + close)) * 0.5;
+            return Ok(a);
+        }
+        let last = self.instant(close, None)?;
         let (mut a, b) = (first.scene, last.scene);
         expose(&mut a.items, &b.items);
         if let Some(wind) = &self.breeze {
-            let start = self.film.shots[self.shot].start;
             stir(&mut a.items, wind, &self.viewpoint, [open, close].map(|t| start + t));
         }
         let drift = [&first.names, &last.names].map(|n| self.rig.drift(n, &self.first));
@@ -1490,5 +1527,23 @@ mod tests {
             let now = stage.glimpse(0.0).unwrap();
             assert!(now.daylight && !now.outdoors, "f/{stop}");
         }
+    }
+
+    #[test]
+    fn look_survey_keeps_complaints_and_steady_without_touching_or_windows() {
+        let f = Film::compile("a = box 10,16,4 at 0,0\nb = box 6,9,4 at 7.2,9\nshot 2s 85mm still on a medium around 0 level shift 0").unwrap();
+        let full = f.stage(0, Cache::default()).unwrap().survey().unwrap();
+        let look = f.stage(0, Cache::default()).unwrap().survey_for_look().unwrap();
+        assert_eq!(look.things, full.things);
+        assert_eq!(look.steady, full.steady);
+        assert_eq!(look.collisions, full.collisions);
+        assert_eq!(look.adrift, full.adrift);
+        assert_eq!(look.buried_in, full.buried_in);
+        assert_eq!(look.cramped, full.cramped);
+        assert_eq!(look.aimed, full.aimed);
+        assert_eq!(look.missed, full.missed);
+        assert_eq!(look.sights.len(), full.sights.len());
+        assert!(!full.touching.is_empty() && look.touching.is_empty());
+        assert!(full.lighting.place.is_some() && look.lighting.place.is_none());
     }
 }

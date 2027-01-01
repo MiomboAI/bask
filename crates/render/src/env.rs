@@ -4,6 +4,7 @@ use crate::table::{cells, Grid, Table};
 use em_base::simd::{columns4, columns8};
 use em_base::{par, v3, Fx8, Image, V3x8, LANES, V3};
 use std::f32::consts::{PI, TAU};
+use std::sync::OnceLock;
 
 /// Angular radius of the sun and the moon, radians.
 pub const SUN_ANGLE: f32 = 0.004_65;
@@ -20,10 +21,13 @@ pub struct EnvMap {
     weights: Weights,
     /// Mean radiance over the sphere, as far as it is sampled.
     pub mean: V3,
+    /// Set when all directions have this same radiance, needing no tables.
+    uniform: Option<V3>,
     /// Set when the picture shows things at a finite distance.
     near: Option<Near>,
-    /// Directions worth a look.
-    looks: Grid<Look>,
+    /// Directions worth a look, built when first sampled.
+    rows: Table,
+    looks: OnceLock<Grid<Look>>,
     /// The picture in few cells, spread over an octahedron.
     coarse: Grid<[f32; 4]>,
 }
@@ -135,6 +139,15 @@ impl EnvMap {
         EnvMap::new(map)
     }
 
+    /// Even radiance from every direction, without allocating direction tables.
+    pub fn uniform(c: V3) -> EnvMap {
+        let map = Image { w: 1, h: 1, px: vec![c] };
+        let weights = Weights { w: 1, h: 1, each: vec![1.0], sum: 1.0 };
+        let rows = Table::new(1, 1, |_, _| 1.0);
+        let coarse = Grid::rows(1, [c.x, c.y, c.z, 0.0], |_, _, _| {});
+        EnvMap { mean: c, uniform: Some(c), map, weights, near: None, rows, looks: OnceLock::new(), coarse }
+    }
+
     pub fn new(map: Image<V3>) -> EnvMap {
         EnvMap::sampled(map, |_, _| 1.0)
     }
@@ -164,19 +177,27 @@ impl EnvMap {
         // A spot that is dark in the picture may still be bright from nearby.
         let least = V3x8::splat(mean * 0.01);
         let from = |d: V3x8| texel(&map, d).max(least);
-        let looks = Grid::rows((w / 2).clamp(32, FINE), Look([0.0; 8]), |u, v, looks| {
-            // All of them lie in one row of the picture, so no other needs a table.
-            let (y, down) = rows.row(v);
-            let (row, zenith) = (Table::new(w, 1, |x, _| weights.each[y * w + x]), zenith((y as f32 + down) / h as f32));
-            fill(looks, row.along(u, 0.5).map(|(u, _)| way(azimuth(u), zenith)), |d| {
-                let (c, pdf) = (from(d), weights.density(d));
-                columns8([d.x, d.y, d.z, pdf, c.x, c.y, c.z, Fx8::zero()].map(Fx8::to_array).each_ref()).map(|look| Look(look.to_array()))
-            })
-        });
         let coarse = Grid::rows(COARSE, [0.0; 4], |u, v, row| {
             fill(row, u.iter().map(|u| unfold(*u, v)), |d| from(d).to_lanes().map(|c| [c.x, c.y, c.z, 0.0]))
         });
-        EnvMap { mean, map, weights, near: None, looks, coarse }
+        EnvMap { mean, uniform: None, map, weights, near: None, rows, looks: OnceLock::new(), coarse }
+    }
+
+    fn looks(&self) -> &Grid<Look> {
+        self.looks.get_or_init(|| {
+            let (w, h) = (self.map.w, self.map.h);
+            let least = V3x8::splat(self.mean * 0.01);
+            let from = |d: V3x8| texel(&self.map, d).max(least);
+            Grid::rows((w / 2).clamp(32, FINE), Look([0.0; 8]), |u, v, looks| {
+                // All of them lie in one row of the picture, so no other needs a table.
+                let (y, down) = self.rows.row(v);
+                let (row, zenith) = (Table::new(w, 1, |x, _| self.weights.each[y * w + x]), zenith((y as f32 + down) / h as f32));
+                fill(looks, row.along(u, 0.5).map(|(u, _)| way(azimuth(u), zenith)), |d| {
+                    let (c, pdf) = (from(d), self.weights.density(d));
+                    columns8([d.x, d.y, d.z, pdf, c.x, c.y, c.z, Fx8::zero()].map(Fx8::to_array).each_ref()).map(|look| Look(look.to_array()))
+                })
+            })
+        })
     }
 
     /// Looks different from different places.
@@ -186,6 +207,9 @@ impl EnvMap {
 
     /// Radiance arriving at `p` from direction `d`.
     pub fn radiance(&self, p: V3x8, d: V3x8) -> V3x8 {
+        if let Some(c) = self.uniform {
+            return V3x8::splat(c);
+        }
         texel(&self.map, self.near.as_ref().map_or(d, |n| n.meet(p, d, self.map.w, self.map.h).1))
     }
 
@@ -193,6 +217,9 @@ impl EnvMap {
     /// tenth of the time that `radiance` does.
     #[inline(always)]
     pub fn glance(&self, d: V3x8) -> V3x8 {
+        if let Some(c) = self.uniform {
+            return V3x8::splat(c);
+        }
         let (u, v) = fold(d);
         let [x, y, z, _] = columns4(self.coarse.at8(u, v));
         V3x8::new(x, y, z)
@@ -207,7 +234,7 @@ impl EnvMap {
     /// Directions chosen in proportion to brightness.
     #[inline(always)]
     pub fn sample(&self, u: Fx8, v: Fx8) -> Looks {
-        let [dx, dy, dz, pdf, x, y, z, _] = columns8(self.looks.at8(u, v).map(|l| &l.0));
+        let [dx, dy, dz, pdf, x, y, z, _] = columns8(self.looks().at8(u, v).map(|l| &l.0));
         Looks { d: V3x8::new(dx, dy, dz), pdf, light: V3x8::new(x, y, z) }
     }
 
@@ -341,5 +368,22 @@ mod tests {
         }
         assert!((s - 4.0 * PI).abs() < 0.3, "{s}");
         assert!((light.luma() / (e.mean.luma() * 4.0 * PI) - 1.0).abs() < 0.03, "{light:?} {:?}", e.mean);
+    }
+
+    #[test]
+    fn uniform_and_unsampled_maps_skip_direction_tables() {
+        let c = v3(0.4, 0.7, 1.1);
+        let u = EnvMap::uniform(c);
+        assert!(u.looks.get().is_none() && u.map.px.len() == 1);
+        let d = V3x8::from_lanes(|l| uv_to_dir((l as f32 + 0.5) / 8.0, 0.3));
+        assert_eq!(u.radiance(V3x8::zero(), d).lane(3), c);
+        assert_eq!(u.glance(d).lane(5), c);
+
+        let m = EnvMap::new(Image { w: 16, h: 8, px: vec![c; 128] });
+        assert!(m.looks.get().is_none());
+        let _ = m.glance(d);
+        assert!(m.looks.get().is_none());
+        let _ = m.sample(Fx8::splat(0.25), Fx8::splat(0.5));
+        assert!(m.looks.get().is_some());
     }
 }
