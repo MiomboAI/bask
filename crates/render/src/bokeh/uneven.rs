@@ -27,12 +27,14 @@ const SADDLE: f32 = 0.07;
 /// In a quarter of the photographs that is so with many of the lamps (`Make::crescents`).
 const CRESCENT: (f32, f32) = (0.2, 1.1);
 const BEGINS: f32 = 0.8;
-/// Such a cap or glass also throws lines into the lens, thin arcs across a disc: how far away the
-/// middle of their circle lies, how wide they are, how long, and how much more light they have.
+/// Such a cap or glass also throws lines into the lens, thin arcs across a disc, if seldom: ARCS at
+/// the most, with `Make::lines` for how many lamps have any. How far away the middle of their circle
+/// lies, how wide they are, how long, and how much more light they have: what comes of it in a picture
+/// is .05 along the middle of one, as in the photographs that have any.
 const AWAY: (f32, f32) = (1.6, 5.0);
 const THIN: (f32, f32) = (0.03, 0.07);
 const ARC: (f32, f32) = (0.3, 0.9);
-const BRIGHT: (f32, f32) = (0.15, 0.7);
+const BRIGHT: (f32, f32) = (0.11, 0.52);
 const ARCS: usize = 2;
 /// How deep each of the waves is that make its patches, and how long, in radii.
 const PATCHES: f32 = 0.0122;
@@ -131,7 +133,13 @@ impl Uneven {
         });
         let (has, turn, strong) = (r.f() < cam.make.crescents, TAU * r.f(), CRESCENT.0 * (CRESCENT.1 / CRESCENT.0).powf(r.f()));
         let crescent = if has { (cam.flaws * strong * turn.cos(), cam.flaws * strong * turn.sin()) } else { (0.0, 0.0) };
-        let arcs = from_fn(|_| if r.f() < 0.8 * cam.make.crescents { Arc::new(&mut r, cam.flaws) } else { Arc::default() });
+        // Numbers are drawn for as many arcs as there are crescents, and few of them are kept: so all
+        // else about a lamp is the same however many that is.
+        let arcs = from_fn(|_| {
+            let lot = r.f();
+            let arc = if lot < 0.8 * cam.make.crescents { Arc::new(&mut r, cam.flaws) } else { Arc::default() };
+            if lot < cam.make.lines / ARCS as f32 { arc } else { Arc::default() }
+        });
         Uneven { slope, saddle, waves, crescent, arcs, ..Uneven::default() }.behind(0.0)
     }
 
@@ -213,10 +221,11 @@ mod tests {
     }
 
     /// Thin lines across a disc: bright where they are, nothing beside them, and none of the light
-    /// of the lamp is new. A lamp that is not small beside its disc shows none.
+    /// of the lamp is new. A lamp that is not small beside its disc shows none. With a lens that is
+    /// told by a number few lamps have one, and what else they are does not go by how many do.
     #[test]
     fn some_have_lines_across() {
-        let make = em_scene::Make { crescents: 0.6, uneven: 0.0, ..em_scene::Make::default() };
+        let make = em_scene::Make { crescents: 0.6, lines: 2.0, uneven: 0.0, ..em_scene::Make::default() };
         let of = |id: u64| Uneven { crescent: (0.0, 0.0), ..Uneven::of(id, &Camera { make, ..with(1.0) }) }.behind(0.0);
         let points: Vec<(f32, f32)> = (0..6000).map(|i| (((i as f32 + 0.5) / 6000.0).sqrt(), i as f32 * 2.399_963)).map(|(r, t)| (r * t.cos(), r * t.sin())).collect();
         let light = |lamp: &Uneven| -> Vec<f32> { points.iter().map(|(x, y)| lamp.at(Fx8::splat(*x), Fx8::splat(*y)).lane(0)).collect() };
@@ -226,9 +235,19 @@ mod tests {
             let all = light(lamp);
             let (mean, most) = (all.iter().sum::<f32>() / all.len() as f32, all.iter().copied().fold(0.0, f32::max));
             let wide = all.iter().filter(|v| **v > 1.05).count() as f32 / all.len() as f32;
-            assert!((mean - 1.0).abs() < 0.006 && most > 1.08 && wide < 0.2, "{mean} {most} {wide}");
+            assert!((mean - 1.0).abs() < 0.006 && most > 1.06 && wide < 0.2, "{mean} {most} {wide}");
             assert!(light(&lamp.behind(0.5)).iter().all(|v| *v < 0.4 * (most - 1.0) + 1.0));
         }
+        let mut few = 0;
+        for id in 0..99 * 40 {
+            let make = em_scene::Make::number(id as u32 % 99 + 1, 2.8).0;
+            let [as_is, none, all] = [make.lines, 0.0, 2.0].map(|lines| Uneven::of(id, &Camera { make: em_scene::Make { lines, ..make }, ..with(1.0) }));
+            few += as_is.arcs.iter().any(|a| a.bright > 0.0) as u32;
+            assert!(none.arcs.iter().all(|a| a.bright == 0.0));
+            assert!([as_is, all].iter().all(|l| (l.slope, l.saddle, l.crescent) == (none.slope, none.saddle, none.crescent)));
+            assert!(as_is.arcs.iter().zip(&all.arcs).all(|(a, b)| a.bright == 0.0 || (a.from, a.long) == (b.from, b.long)));
+        }
+        assert!((35..85).contains(&few), "{few}");
     }
 
     /// A few have a bright crescent along the rim on one side: as many as the lens is told,

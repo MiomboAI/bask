@@ -55,9 +55,11 @@ pub struct Make {
     /// before it: what the outermost zone of the glass bends too much, or with a number below 0 too little.
     pub zone: f32,
     /// How much more or less than usual the lamps that it is used for differ in what they
-    /// shine to one side and to the other, and how many of them gather light into a crescent.
+    /// shine to one side and to the other, how many of them gather light into a crescent, and how
+    /// many throw a thin bright line across their disc.
     pub uneven: f32,
     pub crescents: f32,
+    pub lines: f32,
     /// How strongly the camera that it is on sharpens its pictures, 1 as most do.
     pub crisp: f32,
     /// Red and blue: how far behind green they meet, how much larger their image is,
@@ -108,6 +110,7 @@ impl Default for Make {
             uneven: 1.0,
             crisp: 1.0,
             crescents: 0.0,
+            lines: 0.0,
             axial: [1.0; 2],
             lateral: [1.0; 2],
             aside: [[0.0; 2]; 2],
@@ -121,6 +124,9 @@ impl Default for Make {
 /// corners that nobody can miss.
 const CLOSED: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.7];
 const BLADES: [u32; 8] = [5, 6, 7, 7, 7, 8, 9, 9];
+/// Lamps with a line of their own across their disc: in 70 photographs one can see one in 4 of 642
+/// discs, each in another photograph, and of those that are drawn here one sees somewhat less than half.
+const LINES: f32 = 0.015;
 /// Rings to the radius of the pupil at f/2 that what works them out (`lens/ridges`) can still tell apart.
 const MOST_RINGS: f32 = 40.0;
 /// The errors of `MAKES` in the renderer are those of lenses that open to this. Slower ones
@@ -273,6 +279,7 @@ impl Make {
             zone,
             uneven,
             crescents,
+            lines: LINES,
             crisp,
             axial,
             lateral: [larger + 0.4 * r.gauss(), larger + 0.4 * r.gauss()],
