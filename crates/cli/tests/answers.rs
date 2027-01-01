@@ -95,6 +95,8 @@ fn a_server_answers_until_its_input_ends() {
         (format!(r#""method":"server/discover","params":{{{meta}}}"#), r#""supportedVersions":["2026-07-28"]"#),
         (format!(r#""method":"tools/list","params":{{{meta}}}"#), r#""name":"look""#),
         (call("look", r#""film":"new.em","text":"mug red on table\nshot 1s","size":48"#), r#""type":"image","data":"iVBOR"#),
+        (call("look", r#""film":"new.em","old":"red","new":"blue","size":48"#), "blue"),
+        (call("look", r#""film":"new.em","undo":true,"size":48"#), "red"),
         (call("check", r#""film":"new.em","old":"red","new":"blue""#), "blue stoneware"),
         (call("check", r#""film":"new.em","old":"blue","new":"blue )""#), "new.em is as it was"),
         (call("check", r#""film":"new.em","undo":true"#), "red stoneware"),

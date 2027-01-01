@@ -20,6 +20,33 @@ impl Said {
         Said(lines)
     }
 
+    /// Only what describes a single picture: what stands out as a whole,
+    /// each seen thing, and what is named but unseen.
+    pub fn of_picture(answer: &Json) -> Said {
+        let mut lines = vec![];
+        if let Some(whole) = answer.get("whole") {
+            if let Some(note) = whole.get("note").and_then(Json::text).filter(|n| !n.is_empty()) {
+                lines.push(("whole".into(), note.into()));
+            }
+        }
+        for list in ["seen", "unseen"] {
+            if let Some(Json::List(all)) = answer.get(list) {
+                lines.extend(all.iter().map(|v| (list.into(), flat(v))));
+            }
+        }
+        if let Some(Json::Number(n)) = answer.get("more") {
+            if *n > 0.0 {
+                lines.push(("seen".into(), format!("and {:.0} more", n)));
+            }
+        }
+        Said(lines)
+    }
+
+    /// Whether there is anything to say.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Only what is in these lists.
     pub fn only(mut self, lists: &[&str]) -> Said {
         self.0.retain(|(list, _)| lists.contains(&list.as_str()));
@@ -53,9 +80,10 @@ impl Said {
     }
 }
 
-/// The first two parts of a line tell what it is about: `shot 1, mug`.
+/// What a line is about: `shot 1, mug` for shot-tagged lines, `mug` otherwise.
 fn head(line: &str) -> &str {
-    line.match_indices(", ").nth(1).map_or(line, |(at, _)| &line[..at])
+    let parts = if line.starts_with("shot ") { 1 } else { 0 };
+    line.match_indices(", ").nth(parts).map_or(line, |(at, _)| &line[..at])
 }
 
 /// Numbers beside each other are one value, a size or a place.
@@ -102,5 +130,18 @@ mod tests {
         let wrong = said(r#"{"end":"film","errors":[{"line":2,"column":1,"message":"unknown object 'cube'","mended":"  box 3"}]}"#);
         assert_eq!(wrong.only(&["errors"]).text(), "errors:\nline 2, column 1, unknown object 'cube', mended: box 3\n");
         assert_eq!(after.only(&["problems"]).text(), "problems:\nshot 1, it floats\n");
+    }
+
+    #[test]
+    fn picture_diff_reports_only_what_changed() {
+        let pic = |text: &str| Said::of_picture(&parse(text).unwrap());
+        let before = pic(r#"{"end":"good","whole":{"middle":95,"black":12,"burnt":0,"focus":"sharp"},"seen":[{"name":"table","place":"bottom","high":60,"colour":"brown"},{"name":"mug","place":"centre","high":40,"colour":"red"}]}"#);
+        let after = pic(r#"{"end":"good","whole":{"middle":95,"black":12,"burnt":0,"focus":"sharp"},"seen":[{"name":"table","place":"bottom","high":60,"colour":"brown"},{"name":"mug","place":"left","high":40,"colour":"blue"}]}"#);
+        let diff = after.since(&before);
+        assert_eq!(diff, "seen:\nmug, left, high 40, blue\n", "{diff}");
+        assert!(!diff.contains("table") && !diff.contains("gone:"), "{diff}");
+        let dark = pic(r#"{"end":"good","whole":{"middle":4,"black":99,"burnt":0,"focus":"sharp","note":"nearly all black (99% black)"},"seen":[],"unseen":[{"name":"mug","why":"behind box"}]}"#);
+        let dark_diff = dark.since(&before);
+        assert!(dark_diff.contains("whole:\nnearly all black") && dark_diff.contains("unseen:\nmug, behind box") && dark_diff.contains("gone: table; mug"), "{dark_diff}");
     }
 }

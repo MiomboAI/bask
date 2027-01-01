@@ -29,6 +29,8 @@ struct State {
     text: String,
     /// What `em check` says of it, if it has been asked and the film is right.
     said: Option<Said>,
+    /// What `em look` last saw in its picture, together with the view options used.
+    looked: Option<(Vec<String>, Said)>,
 }
 
 /// A file that was made of a film, as the film was then.
@@ -105,7 +107,7 @@ impl Films {
         }
         let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
         if self.films.get(name).is_none_or(|f| f.now.text != text) {
-            self.films.insert(name.into(), Film { now: State { text, said: None }, ..Film::default() });
+            self.films.insert(name.into(), Film { now: State { text, said: None, looked: None }, ..Film::default() });
         }
         Ok(())
     }
@@ -129,6 +131,17 @@ impl Films {
         }
     }
 
+    pub fn looked(&self, name: &str, view: &[String]) -> Option<&Said> {
+        let (key, said) = self.films.get(name)?.now.looked.as_ref()?;
+        (key.as_slice() == view).then_some(said)
+    }
+
+    pub fn learn_look(&mut self, name: &str, view: Vec<String>, said: Said) {
+        if let Some(film) = self.films.get_mut(name) {
+            film.now.looked = Some((view, said));
+        }
+    }
+
     pub fn change(&mut self, name: &str, change: Change, replace: bool) -> Result<(), String> {
         let film = self.films.get(name);
         let is_there = film.is_some();
@@ -145,7 +158,7 @@ impl Films {
             (Change::Back, Some(_)) => return self.back(name),
         };
         self.write(name, &text)?;
-        let now = State { text, said: None };
+        let now = State { text, said: None, looked: None };
         let film = self.films.entry(name.into()).or_default();
         let before = std::mem::replace(&mut film.now, now);
         // One that was not there before has nothing before.

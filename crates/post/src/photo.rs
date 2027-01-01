@@ -45,6 +45,27 @@ struct Trait {
 /// Mean brightness of a picture in which there is nothing left to be seen,
 /// all black or all white, of 255.
 const NOTHING: [f32; 2] = [5.0, 245.0];
+/// From this share of almost-black pixels on, a picture is nearly all black
+/// and is never called fine for a night scene.
+const NEARLY_BLACK: f32 = 95.0;
+
+/// What stands out about a picture as a whole, from its 8-bit pixels.
+#[derive(Clone, Debug)]
+pub struct Whole {
+    /// Average and median brightness, of 255.
+    pub mean: f32,
+    pub middle: f32,
+    /// Shares of almost-black (below 16.25 of 255) and burnt-out (240 or more) pixels, in percent.
+    pub black: f32,
+    pub burnt: f32,
+    /// Where burnt-out pixels sit when they are gathered in one region of the picture.
+    pub burnt_at: Option<&'static str>,
+    /// Pixel-to-pixel noise on flat interior surfaces, in code values of 255.
+    pub noise: f32,
+    /// Spread of brightness and distance from grey, of 255.
+    pub spread: f32,
+    pub colour: f32,
+}
 
 /// How much further out than a limit something has to be if the picture is a sketch, as a
 /// share of the limit: so far the final picture may well be on the other side.
@@ -55,22 +76,148 @@ const ROUGHLY: f32 = 0.2;
 /// most. Of a `sketch` that is only what will be so in the final picture too.
 pub fn unlike(px: &[u8], w: usize, h: usize, sketch: bool) -> Vec<Remark> {
     let tones = Tones::of(px);
-    let mut all = traits(&tones);
+    unlike_from(px, w, h, sketch, &tones)
+}
+
+/// Both photographic remarks and whole-picture measurements in one pass over the pixels.
+/// `item`, strided by `item_step`, keeps the noise measure away from edges between objects.
+pub fn unlike_and_whole(px: &[u8], w: usize, h: usize, sketch: bool, item: &[u32], item_step: usize) -> (Vec<Remark>, Whole) {
+    let tones = Tones::of(px);
+    let remarks = unlike_from(px, w, h, sketch, &tones);
+    let whole = whole_from(px, w, h, &tones, item, item_step.max(1));
+    (remarks, whole)
+}
+
+fn unlike_from(px: &[u8], w: usize, h: usize, sketch: bool, tones: &Tones) -> Vec<Remark> {
+    let mut all = traits(tones);
     if WIDTH.contains(&w) && !sketch {
         let luma: Vec<f32> = eights(px).flat_map(|(c, n)| luma(c).to_array().into_iter().take(n)).collect();
         all.extend(details(&luma, w, h));
     }
     let slack = if sketch { ROUGHLY } else { 0.0 };
-    let mut told: Vec<(f32, &str, Remark)> = all.iter().filter_map(|t| remark(t, slack)).collect();
+    let black = 100.0 * tones.bins[..65].iter().sum::<u32>() as f32 / tones.count;
+    let burnt = 100.0 * tones.bins[960..].iter().sum::<u32>() as f32 / tones.count;
     let mean = tones.mean;
-    if !(NOTHING[0]..=NOTHING[1]).contains(&mean) {
-        let (seen, more) = if mean < NOTHING[0] { ("nearly black", "raise") } else { ("nearly white", "lower") };
-        let advice = format!("{mean:.0} of 255 on average: {more} ev, or leave it to the meter");
-        told.push((f32::INFINITY, "", Remark { seen: format!("the picture is {seen}"), advice, grave: true }));
+    // A picture that is nearly all black or all white has nothing left to judge:
+    // report only that, and never call a black picture fine for a night scene.
+    if mean < NOTHING[0] || black >= NEARLY_BLACK {
+        let (seen, advice) = if mean < NOTHING[0] {
+            ("the picture is nearly black".into(), format!("{mean:.0} of 255 on average: raise ev, add a light, or leave it to the meter"))
+        } else {
+            (format!("{black:.0} % of the picture is almost black"), "almost nothing is lit: add a light, open a window, or raise ev".into())
+        };
+        return vec![Remark { seen, advice, grave: true }];
     }
+    if mean > NOTHING[1] || burnt >= NEARLY_BLACK {
+        let advice = format!("{mean:.0} of 255 on average: lower ev, or leave it to the meter");
+        return vec![Remark { seen: "the picture is nearly white".into(), advice, grave: true }];
+    }
+    let mut told: Vec<(f32, &str, Remark)> = all.iter().filter_map(|t| remark(t, slack)).collect();
     told.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut given = HashSet::new();
     told.into_iter().filter(|t| given.insert(t.1)).map(|t| t.2).collect()
+}
+
+fn whole_from(px: &[u8], w: usize, h: usize, tones: &Tones, item: &[u32], item_step: usize) -> Whole {
+    let black = 100.0 * tones.bins[..65].iter().sum::<u32>() as f32 / tones.count;
+    let burnt = 100.0 * tones.bins[960..].iter().sum::<u32>() as f32 / tones.count;
+    let middle = tones.quantile(0.5);
+    let burnt_at = if burnt >= 0.5 && w > 0 && h > 0 { burnt_place(px, w, h) } else { None };
+    let noise = interior_noise(px, w, h, item, item_step);
+    Whole { mean: tones.mean, middle, black, burnt, burnt_at, noise, spread: tones.spread, colour: tones.colour }
+}
+
+/// Region of the picture where burnt-out pixels are gathered, or none if spread across it.
+fn burnt_place(px: &[u8], w: usize, h: usize) -> Option<&'static str> {
+    let (mut sx, mut sy, mut sx2, mut sy2, mut n) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0u64);
+    let (inv_w, inv_h) = (1.0 / w as f64, 1.0 / h as f64);
+    let step = if w * h > 100_000 { 2 } else { 1 };
+    for y in (0..h).step_by(step) {
+        let fy = y as f64 * inv_h;
+        let row = y * w;
+        for x in (0..w).step_by(step) {
+            let k = (row + x) * 3;
+            let y256 = 54 * px[k] as u32 + 183 * px[k + 1] as u32 + 19 * px[k + 2] as u32;
+            if y256 >= 240 * 256 {
+                let fx = x as f64 * inv_w;
+                sx += fx;
+                sy += fy;
+                sx2 += fx * fx;
+                sy2 += fy * fy;
+                n += 1;
+            }
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let nf = n as f64;
+    let (mx, my) = (sx / nf, sy / nf);
+    let (vx, vy) = ((sx2 / nf - mx * mx).max(0.0).sqrt(), (sy2 / nf - my * my).max(0.0).sqrt());
+    // Only name a corner or side when burnt pixels sit in one part of the picture.
+    if vx > 0.28 || vy > 0.28 {
+        return None;
+    }
+    Some(place_name(mx as f32, my as f32))
+}
+
+/// Where `(x, y)` in `[0, 1]` lies in the picture, on the same thirds as `em check`.
+pub fn place_name(x: f32, y: f32) -> &'static str {
+    let col = if x < 0.38 { 0 } else if x > 0.62 { 2 } else { 1 };
+    let row = if y < 0.38 { 0 } else if y > 0.62 { 2 } else { 1 };
+    const GRID: [[&str; 3]; 3] = [
+        ["top left", "top", "top right"],
+        ["left", "centre", "right"],
+        ["bottom left", "bottom", "bottom right"],
+    ];
+    GRID[row][col]
+}
+
+/// Robust estimate of high-frequency pixel noise (standard deviation, of 255)
+/// from Immerkaer's 3x3 Laplacian on flat interior pixels that are neither clipped
+/// black nor burnt out.
+fn interior_noise(px: &[u8], w: usize, h: usize, item: &[u32], item_step: usize) -> f32 {
+    if w < 6 || h < 6 || px.len() < w * h * 3 {
+        return 0.0;
+    }
+    let (iw, ih) = (w.div_ceil(item_step), h.div_ceil(item_step));
+    let has_item = item.len() == iw * ih && iw >= 3 && ih >= 3;
+    let y_at = |x: usize, y: usize| -> i32 {
+        let k = (y * w + x) * 3;
+        (54 * px[k] as i32 + 183 * px[k + 1] as i32 + 19 * px[k + 2] as i32) >> 8
+    };
+    // Target ~4,000 grid samples: enough for a tight median at negligible cost.
+    let step = (((w * h) as f32 / 4096.0).sqrt().ceil() as usize).max(1);
+    let mut vals = Vec::with_capacity(((w / step) + 1) * ((h / step) + 1));
+    for y in (1..h - 1).step_by(step) {
+        let iy = y / item_step;
+        for x in (1..w - 1).step_by(step) {
+            if has_item {
+                let ix = x / item_step;
+                if ix > 0 && ix + 1 < iw && iy > 0 && iy + 1 < ih {
+                    let ii = iy * iw + ix;
+                    let id = item[ii];
+                    if item[ii - 1] != id || item[ii + 1] != id || item[ii - iw] != id || item[ii + iw] != id {
+                        continue;
+                    }
+                }
+            }
+            let c = y_at(x, y);
+            if !(8..=247).contains(&c) {
+                continue;
+            }
+            let (l, r, u, d) = (y_at(x - 1, y), y_at(x + 1, y), y_at(x, y - 1), y_at(x, y + 1));
+            let (ul, ur, dl, dr) = (y_at(x - 1, y - 1), y_at(x + 1, y - 1), y_at(x - 1, y + 1), y_at(x + 1, y + 1));
+            vals.push((4 * c - 2 * (l + r + u + d) + (ul + ur + dl + dr)).abs());
+        }
+    }
+    if vals.len() < 32 {
+        return 0.0;
+    }
+    let mid = vals.len() / 2;
+    let (_, med, _) = vals.select_nth_unstable(mid);
+    // For white Gaussian noise of sigma s, |L| has median s * 6 * 0.67449 = 4.0469 * s.
+    *med as f32 / 4.0469
 }
 
 /// How far outside the range, in widths of it, the counsel for that and the
@@ -120,6 +267,15 @@ struct Tones {
 }
 
 impl Tones {
+    fn quantile(&self, q: f32) -> f32 {
+        let mut left = (q * self.count) as i64;
+        let k = self.bins.iter().position(|b| {
+            left -= *b as i64;
+            left < 0
+        });
+        k.unwrap_or(1023) as f32 / 4.0
+    }
+
     fn of(px: &[u8]) -> Tones {
         let count = (px.len() / 3).max(1) as f32;
         let (mut bins, mut sum, mut colour, mut apart) = ([0; 1024], 0.0, 0.0, 0.0);
@@ -141,14 +297,7 @@ impl Tones {
 }
 
 fn traits(tones: &Tones) -> Vec<Trait> {
-    let quantile = |q: f32| {
-        let mut left = (q * tones.count) as i64;
-        let k = tones.bins.iter().position(|b| {
-            left -= *b as i64;
-            left < 0
-        });
-        k.unwrap_or(1023) as f32 / 4.0
-    };
+    let quantile = |q: f32| tones.quantile(q);
     let share = |bins: &[u32]| 100.0 * bins.iter().sum::<u32>() as f32 / tones.count;
     vec![
         Trait {
@@ -358,5 +507,33 @@ mod tests {
         let luma = |p: Vec<u8>| p.chunks_exact(3).map(|c| c[0] as f32).collect::<Vec<_>>();
         let (fine, coarse) = (slope(&luma(wave(1.5)), 1280, 704), slope(&luma(wave(60.0)), 1280, 704));
         assert!(fine < 0.0 && coarse > 0.8, "{fine} {coarse}");
+    }
+
+    #[test]
+    fn nearly_all_black_is_never_fine_for_a_night_scene() {
+        let pitch = unlike(&picture(100, 100, |_, _| 0.0), 100, 100, false);
+        assert!(pitch.iter().any(|r| r.grave && r.seen.contains("nearly black")), "{pitch:?}");
+        assert!(!pitch.iter().any(|r| r.advice.contains("night scene")), "{pitch:?}");
+        // Even with a tiny bright speck bringing mean above 5, 97% black is never called fine.
+        let speck = unlike(&picture(100, 100, |x, y| if x < 3 { if y % 2 == 0 { 250.0 } else { 220.0 } } else { 1.0 }), 100, 100, false);
+        assert!(speck.iter().any(|r| r.grave), "{speck:?}");
+        assert!(!speck.iter().any(|r| r.advice.contains("night scene")), "{speck:?}");
+    }
+
+    #[test]
+    fn whole_finds_burnt_corner_and_noise() {
+        let mut px = picture(120, 80, |x, y| if x < 24 && y < 16 { 252.0 } else { 100.0 });
+        let (_, w) = unlike_and_whole(&px, 120, 80, true, &[], 1);
+        assert!((w.burnt - 4.0).abs() < 0.2 && w.burnt_at == Some("top left"), "{w:?}");
+        assert!(w.noise < 0.5 && (w.middle - 100.0).abs() < 1.0, "{w:?}");
+        let mut state = 1u32;
+        for c in px.chunks_exact_mut(3) {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let n = ((state >> 24) as f32 / 255.0 - 0.5) * 40.0;
+            let v = (c[0] as f32 + n).clamp(0.0, 255.0) as u8;
+            c.fill(v);
+        }
+        let (_, noisy) = unlike_and_whole(&px, 120, 80, true, &[], 1);
+        assert!(noisy.noise > 8.0, "{noisy:?}");
     }
 }

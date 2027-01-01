@@ -74,6 +74,8 @@ impl Tools {
         let options = options(tool, args, &FILM)?;
         self.films.look(&name)?;
         let mut told = String::new();
+        let view_key = options.clone();
+        let before_look = if tool == "look" { self.films.looked(&name, &view_key).cloned() } else { None };
         let change = Change::of(args)?;
         let changed = change.is_some();
         if let Some(change) = change {
@@ -95,6 +97,26 @@ impl Tools {
         // Which picture is which, if there are several.
         let several = matches!(answer.get("pictures"), Some(Json::List(all)) if all.len() > 1);
         told += &said.clone().only(if several { &["pictures"] } else { &[] }).text();
+        if !several && answer.get("whole").is_some() {
+            let pic_said = Said::of_picture(&answer);
+            if changed {
+                if let Some(before) = &before_look {
+                    let diff = pic_said.since(before);
+                    if diff != "nothing became different\n" {
+                        if told == "nothing became different\n" {
+                            told = diff;
+                        } else {
+                            told += &diff;
+                        }
+                    }
+                } else if !pic_said.is_empty() {
+                    told += &pic_said.text();
+                }
+            } else if !pic_said.is_empty() {
+                told += &pic_said.text();
+            }
+            self.films.learn_look(&name, view_key, pic_said);
+        }
         // After a change these have been told.
         if !changed {
             told += &said.only(&["remarks"]).text();

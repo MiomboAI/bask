@@ -2,7 +2,7 @@
 //! told by three small pictures along its length, or by one if nothing moves.
 
 use em_base::V3;
-use em_lang::{Error, Stage};
+use em_lang::{Cast, Error, Stage};
 use em_post::expose::is_told;
 use em_post::{meter, still, Exposure, Page};
 use em_render::sketch::{glimpse, Lack};
@@ -38,21 +38,37 @@ pub struct Moments {
     /// after that.
     at: [usize; 3],
     made: [Option<Scene>; 3],
+    middle_cast: Option<Cast>,
     rests: bool,
 }
 
 impl Moments {
     /// Of a shot of so many `frames`.
     pub fn new(stage: &mut Stage, frames: usize) -> Result<Moments, Vec<Error>> {
+        Moments::build(stage, frames, false)
+    }
+
+    /// The same, keeping the middle frame's named-thing table when a single
+    /// picture will be described in words.
+    pub fn new_with_cast(stage: &mut Stage, frames: usize) -> Result<Moments, Vec<Error>> {
+        Moments::build(stage, frames, true)
+    }
+
+    fn build(stage: &mut Stage, frames: usize, with_cast: bool) -> Result<Moments, Vec<Error>> {
         let at = MOMENTS.map(|k| (frames as f32 * k) as usize);
-        let middle = stage.scene(at[1])?;
+        let (middle, middle_cast) = if with_cast {
+            let (s, c) = stage.scene_with_cast(at[1])?;
+            (s, Some(c))
+        } else {
+            (stage.scene(at[1])?, None)
+        };
         if is_told(&middle.look) {
-            return Ok(Moments { at, made: [None, Some(middle), None], rests: false });
+            return Ok(Moments { at, made: [None, Some(middle), None], middle_cast, rests: false });
         }
         let first = stage.scene(at[0])?;
         let last = if first.rests(&middle) { Some(stage.scene(at[2])?) } else { None };
         let rests = last.as_ref().is_some_and(|l| first.rests(l));
-        Ok(Moments { at, made: [Some(first), Some(middle), last], rests })
+        Ok(Moments { at, made: [Some(first), Some(middle), last], middle_cast, rests })
     }
 
     /// Would any picture of so many `paths` in all tell the meter enough?
@@ -60,10 +76,10 @@ impl Moments {
         self.rests && paths >= ENOUGH
     }
 
-    /// The frame in the middle of the shot, and its scene.
-    pub fn middle(self) -> (usize, Scene) {
+    /// The frame in the middle of the shot, its scene, and its cast if requested.
+    pub fn middle(self) -> (usize, Scene, Option<Cast>) {
         let [_, middle, _] = self.made;
-        (self.at[1], middle.expect("is made before all others"))
+        (self.at[1], middle.expect("is made before all others"), self.middle_cast)
     }
 }
 
@@ -174,7 +190,7 @@ mod tests {
             let mut moments = Moments::new(&mut stage, 12).unwrap();
             let metered = Metered::by(&mut moments, &mut stage, 16.0 / 9.0, false, &mut ShotCache::default(), &TRACED).unwrap().unwrap();
             assert_eq!(metered.seen.len(), pictures, "{look}");
-            let (frame, middle) = moments.middle();
+            let (frame, middle, _) = moments.middle();
             let (same, other) = (stage.scene(frame).unwrap(), stage.scene(frame + 1).unwrap());
             assert!(frame == 6 && middle.rests(&same) && !middle.rests(&other), "{look}");
         }

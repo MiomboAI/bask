@@ -7,7 +7,7 @@ use crate::names::{Named, Names};
 use std::collections::HashMap;
 
 /// Up to this many objects of one name are told one by one.
-const APART: usize = 3;
+pub(crate) const APART: usize = 3;
 
 /// An object, or all copies of one.
 #[derive(Clone)]

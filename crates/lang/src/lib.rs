@@ -65,7 +65,7 @@ mod worked;
 pub use build::Cache;
 pub use error::Error;
 pub use events::{Event, Rest, What};
-pub use film::{Film, Glimpse, Shapes, Stage, Survey, There};
+pub use film::{Cast, CastThing, Film, Glimpse, Shapes, Stage, Survey, There};
 pub use lexicon::{Entry, Kind, Takes};
 pub use instead::instead;
 pub use meant::{hint, nearest};

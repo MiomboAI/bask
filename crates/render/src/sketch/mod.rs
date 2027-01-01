@@ -46,12 +46,17 @@ use eye::Eye;
 pub use lack::Lack;
 use places::Places;
 
-/// A picture and, `small`, what a meter has to know of it.
+/// A picture, what a meter has to know of it (`small`), which item each pixel
+/// hit first (`u32::MAX` for the sky, strided by `item_step`), and blur disc
+/// radii in pixels when any surface is out of focus.
 pub struct Sketch {
     pub w: usize,
     pub h: usize,
     pub px: Vec<V3>,
     pub small: Frame,
+    pub item: Vec<u32>,
+    pub item_step: usize,
+    pub blur: Vec<f32>,
 }
 
 /// Shutter time at which everything is shown.
@@ -65,12 +70,12 @@ pub fn sketch(scene: &Scene, cache: &mut ShotCache, set: &Settings) -> Result<Sk
     let mut places = Places::new(&r, set, &eye, &seen);
     Lack::of(&r, &eye, &places).map_or(Ok(()), Err)?;
     let colours = places.colours(&r, &eye, &seen);
-    let mut px = draw::draw(&r, set, &eye, &seen, &places, &colours);
+    let (mut px, item, item_step, blur) = draw::draw(&r, set, &eye, &seen, &places, &colours);
     sun::shine(&r, set, &eye, &seen, &mut px);
     let discs = r.bokeh.draw(&r, set, || 0.0);
     px.iter_mut().zip(&discs).for_each(|(c, over)| *c = over.over(*c));
     let small = small::small(&r, &places, &colours, (&discs, set.w));
-    Ok(Sketch { w: set.w, h: set.h, px, small })
+    Ok(Sketch { w: set.w, h: set.h, px, small, item, item_step, blur })
 }
 
 /// What a meter has to know of a frame, with nothing drawn.

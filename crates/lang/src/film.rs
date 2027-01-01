@@ -37,8 +37,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod cast;
 mod plain;
 mod things;
+pub use cast::{Cast, CastThing};
 pub use things::There;
 
 pub use plain::Shapes;
@@ -1342,15 +1344,45 @@ impl Stage<'_> {
         self.scene_between(t, t + SHUTTER / self.film.fps)
     }
 
+    /// The scene during the exposure of `frame`, together with the table mapping
+    /// its items back to the film's named things.
+    pub fn scene_with_cast(&mut self, frame: usize) -> Fallible<(Scene, Cast)> {
+        let t = frame as f32 / self.film.fps;
+        let (scene, cast) = self.scene_between_cast(t, t + SHUTTER / self.film.fps, true)?;
+        Ok((scene, cast.expect("cast was requested")))
+    }
+
     pub fn scene_between(&mut self, open: f32, close: f32) -> Fallible<Scene> {
+        Ok(self.scene_between_cast(open, close, false)?.0)
+    }
+
+    fn cast_of(&self, items: &[Item], names: &Names, now: f32) -> Cast {
+        let place = self.place.as_ref().map(|p| p.name.clone());
+        if !self.has_sims || !self.acts().iter().any(|a| a.falls()) {
+            return Cast::from_names(items, names, place);
+        }
+        let there = |l: Listed| match self.acts().iter().find(|a| a.falls() && a.thing.name == l.name) {
+            Some(a) if l.it.solid.group.set => {
+                let solid = self.physics.fallen(a, now);
+                Some(Listed { it: Named { whole: solid.clone(), solid, ..l.it }, ..l })
+            }
+            Some(_) => Some(l),
+            None => l.shows().then_some(l),
+        };
+        let shown: Vec<Listed> = listed::numbered(names).into_iter().filter_map(there).collect();
+        Cast::of(items, &gathered(&shown), place)
+    }
+
+    fn scene_between_cast(&mut self, open: f32, close: f32, want_cast: bool) -> Fallible<(Scene, Option<Cast>)> {
         let first = self.instant(open, Some(close - open))?;
+        let start = self.film.shots[self.shot].start;
+        let cast = want_cast.then(|| self.cast_of(&first.scene.items, &first.names, start + open));
         let static_shot = !first.timed
             && !first.fades
             && !self.has_sims
             && !first.has_vistas
             && self.camera.is_none()
             && self.place.as_ref().is_none_or(|p| p.shades.is_empty());
-        let start = self.film.shots[self.shot].start;
         if static_shot {
             let mut a = first.scene;
             if let Some(wind) = &self.breeze {
@@ -1359,7 +1391,7 @@ impl Stage<'_> {
             let drift = [self.rig.drift(&first.names, &self.first); 2];
             a.camera = first.rig.camera(open, &first.rig, close, drift);
             a.time = (a.time + (start + close)) * 0.5;
-            return Ok(a);
+            return Ok((a, cast));
         }
         let last = self.instant(close, None)?;
         let (mut a, b) = (first.scene, last.scene);
@@ -1370,7 +1402,7 @@ impl Stage<'_> {
         let drift = [&first.names, &last.names].map(|n| self.rig.drift(n, &self.first));
         a.camera = first.rig.camera(open, &last.rig, close, drift);
         a.time = (a.time + b.time) * 0.5;
-        Ok(a)
+        Ok((a, cast))
     }
 }
 

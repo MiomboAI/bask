@@ -4,6 +4,7 @@ use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
 use crate::bench::go_near;
 use crate::clock::Clock;
+use crate::describe::Picture;
 use crate::flight::Flown;
 use crate::json::{object, rounded};
 use crate::memory;
@@ -120,12 +121,15 @@ struct Order<'a> {
     exact: Option<f32>,
     /// Is the light the same all along the shot?
     steady: bool,
+    /// Describe the rendered picture in words (only for a single filmed shot).
+    describe: bool,
 }
 
-/// A picture, and what sets it apart from photographs.
+/// A picture, what sets it apart from photographs, and its description in words when asked.
 struct Shown {
     rgb: Vec<u8>,
     remarks: Vec<Remark>,
+    picture: Option<Picture>,
 }
 
 impl Order<'_> {
@@ -149,7 +153,7 @@ impl Order<'_> {
         let (metered, mut middle) = if quick_alone {
             (None, None)
         } else {
-            let mut to_meter = Moments::new(stage, self.film.frames(self.shot))?;
+            let mut to_meter = if self.describe { Moments::new_with_cast(stage, self.film.frames(self.shot))? } else { Moments::new(stage, self.film.frames(self.shot))? };
             // Where one picture of a shot tells the meter all, that may be the one
             // asked for. For a sketch it is enough that the light stays the same.
             let tells = if way == Way::Sketch { self.steady } else { to_meter.show_in_any((w * h) as f32 * spp) };
@@ -186,33 +190,58 @@ impl Order<'_> {
             flown = Some(Flown::new(&scene, flight, &times, (self.film.frames(self.shot), self.film.fps), &mut cache, &set, &Clock::default(), answer));
         }
         for (k, (&f, letters)) in self.frames.iter().zip(letters).enumerate() {
-            let made = middle.take_if(|m| m.0 == f).map(|m| m.1);
-            let mut scene = made.map_or_else(|| stage.scene(f), Ok)?;
+            let made = middle.take_if(|m| m.0 == f);
+            let (mut scene, cast) = match made {
+                Some((_, s, c)) if !self.describe || c.is_some() => (s, c),
+                _ if self.describe => {
+                    let (s, c) = stage.scene_with_cast(f)?;
+                    (s, Some(c))
+                }
+                _ => (stage.scene(f)?, None),
+            };
             go_near(&mut scene.camera, self.part);
             let seed = self.exact.map_or(0, |n| hash::combine(n as u32, 0)).wrapping_add(f as u32 + 1);
             let set = Settings { w, h, seed, exact: self.exact.is_some(), ..Settings::default() }.with_paths(spp);
             let exposed = |seen: &Frame| metered.unwrap_or_else(|| meter(std::slice::from_ref(seen), &scene.look));
-            let (light, exposure) = if way == Way::Sketch {
+            let (light, exposure, item, item_step, blur) = if way == Way::Sketch {
                 match sketch(&scene, &mut cache, &set) {
-                    Ok(s) => (s.px, exposed(&s.small)),
+                    Ok(s) => (s.px, exposed(&s.small), if self.describe { s.item } else { vec![] }, s.item_step, if self.describe { s.blur } else { vec![] }),
                     Err(lack) => return Ok(Err(lack)),
                 }
             } else if let Some(flown) = &mut flown {
                 let light = flown.picture(k, self.raw || self.exact.is_some(), &Clock::default());
-                (light, metered.expect("has been metered with all lamps on"))
+                let (item, blur) = if self.describe {
+                    let (it, bl) = flown.items();
+                    (it.to_vec(), bl.to_vec())
+                } else {
+                    (vec![], vec![])
+                };
+                (light, metered.expect("has been metered with all lamps on"), item, 1, blur)
             } else {
-                let raw = trace(&scene, &mut cache, &set);
+                let mut raw = trace(&scene, &mut cache, &set);
                 let exposure = exposed(&raw);
-                (if self.raw || self.exact.is_some() { raw.into_beauty() } else { last(raw) }, exposure)
+                if self.raw || self.exact.is_some() {
+                    let (item, blur) = if self.describe { (std::mem::take(&mut raw.item), std::mem::take(&mut raw.guides.blur)) } else { (vec![], vec![]) };
+                    (raw.into_beauty(), exposure, item, 1, blur)
+                } else {
+                    let (item, blur) = if self.describe { (raw.item.clone(), raw.guides.blur.clone()) } else { (vec![], vec![]) };
+                    (last(raw), exposure, item, 1, blur)
+                }
             };
             let mut px = develop(light, w, h, &exposure, &scene.camera, &scene.look, f as u32);
             let mut rgb = to_bytes(&px, f as u32);
-            let remarks = photo::unlike(&rgb, w, h, way == Way::Sketch);
+            let (remarks, picture) = if let Some(cast) = cast.filter(|_| self.describe) {
+                let (remarks, whole) = photo::unlike_and_whole(&rgb, w, h, way == Way::Sketch, &item, item_step);
+                let pic = Picture::of(&rgb, w, h, &scene.camera, &cast, &item, item_step, &blur, &whole);
+                (remarks, Some(pic))
+            } else {
+                (photo::unlike(&rgb, w, h, way == Way::Sketch), None)
+            };
             if !letters.is_empty() {
                 titles(&mut px, w, h, &letters);
                 rgb = to_bytes(&px, f as u32);
             }
-            all.push(Shown { rgb, remarks });
+            all.push(Shown { rgb, remarks, picture });
         }
         Ok(Ok(all))
     }
@@ -236,6 +265,7 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, Wrong> {
         return Err(format!("--quick finds its own way to a picture: leave out --{other}").into());
     }
     let mut sheet = Sheet::new(count, cols, size);
+    let mut single_picture: Option<Picture> = None;
     let mut advised = HashSet::new();
     let mut cache = Cache::default();
     cache.coarse = quick;
@@ -277,7 +307,7 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, Wrong> {
             // Light that has come is added up, picture after picture.
             frames.sort_unstable();
         }
-        let order = Order { film, shot: s, frames, size, part: &part, raw: args.on("raw"), exact: args.num("exact"), steady };
+        let order = Order { film, shot: s, frames, size, part: &part, raw: args.on("raw"), exact: args.num("exact"), steady, describe: count == 1 && filmed };
         let first = if quick { Way::Sketch } else { Way::Trace(args.num("spp").expect("has a default")) };
         let shown = match order.fill(&mut stage, first, answer).map_err(|e| source.report(e))? {
             Ok(shown) => {
@@ -305,6 +335,9 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, Wrong> {
                 answer.remark(format!("{} {moment}: {}", if r.grave { "!" } else { " " }, if new { r.to_string() } else { r.seen.clone() }));
             }
             sheet.add(shown.rgb, moment);
+            if shown.picture.is_some() {
+                single_picture = shown.picture;
+            }
         }
         cache = std::mem::take(&mut stage.cache);
         cache.grain = Grain::default();
@@ -315,7 +348,15 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let (wide, high) = sheet.size();
     answer.fact("width", wide);
     answer.fact("height", high);
-    answer.line(format!("{out} {} of the {}", sheet.told(), if args.on("shot") { "shot" } else { "film" }));
+    let mut line = format!("{out} {} of the {}", sheet.told(), if args.on("shot") { "shot" } else { "film" });
+    if let Some(pic) = &single_picture {
+        pic.emit_data(answer);
+        for extra in pic.lines() {
+            line.push('\n');
+            line.push_str(&extra);
+        }
+    }
+    answer.line(line);
     Ok(End::Good)
 }
 

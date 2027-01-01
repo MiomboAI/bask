@@ -51,6 +51,11 @@ impl Flown {
         Vec::<u8>::new().try_reserve_exact(bytes).map_err(none)
     }
 
+    /// First-hit item indices and per-pixel blur radii from the standing light frame.
+    pub fn items(&self) -> (&[u32], &[f32]) {
+        (&self.late.standing.item, &self.late.standing.guides.blur)
+    }
+
     /// The light in picture `k`, `raw` or clean. No picture may be asked for after
     /// one that comes later.
     pub fn picture(&mut self, k: usize, raw: bool, clock: &Clock) -> Vec<V3> {

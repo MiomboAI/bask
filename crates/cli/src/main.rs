@@ -7,6 +7,7 @@ mod card;
 mod check;
 mod clock;
 mod commands;
+mod describe;
 mod effort;
 mod encode;
 mod example;

@@ -21,17 +21,22 @@ const HIGH: usize = 8;
 const WIDE: usize = STEP * LANES;
 const PACKETS: usize = HIGH * STEP;
 
-/// The picture, from places and their `colours`.
-pub fn draw(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, places: &Places, colours: &Colours) -> Vec<V3> {
+/// The picture, which item each pixel hit first (strided by `item_step`), and
+/// blur disc radii in pixels when anything is out of focus.
+pub fn draw(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, places: &Places, colours: &Colours) -> (Vec<V3>, Vec<u32>, usize, Vec<f32>) {
     let n = set.w * set.h;
+    // Larger sketches keep the first-hit item map at half resolution so it fits in L2 cache.
+    let item_step = if n > 100_000 { 2 } else { 1 };
+    let (iw, ih) = (set.w.div_ceil(item_step), set.h.div_ceil(item_step));
     let mut px = vec![V3::ZERO; n];
+    let mut item = vec![u32::MAX; iw * ih];
     let mut all = vec![Seen::UNKNOWN; n];
     let mut discs = vec![0.0; if is_blurred(eye, places) { n } else { 0 }];
     let of_each = discs.chunks_mut(set.w * HIGH).map(Some).chain(std::iter::repeat_with(|| None));
-    let bands: Vec<_> = px.chunks_mut(set.w * HIGH).zip(all.chunks_mut(set.w * HIGH)).zip(of_each).collect();
-    let band = |k: usize, ((px, all), mut discs): ((&mut [V3], &mut [Seen]), Option<&mut [f32]>)| {
+    let bands: Vec<_> = px.chunks_mut(set.w * HIGH).zip(item.chunks_mut(iw * (HIGH / item_step))).zip(all.chunks_mut(set.w * HIGH)).zip(of_each).collect();
+    let band = |k: usize, (((px, item), all), mut discs): (((&mut [V3], &mut [u32]), &mut [Seen]), Option<&mut [f32]>)| {
         let mut left = Left { all: vec![], seen: all };
-        Band { r, eye, places, colours, w: set.w, top: k * HIGH }.fill(px, discs.as_deref_mut(), &mut left);
+        Band { r, eye, places, colours, w: set.w, iw, item_step, top: k * HIGH }.fill(px, item, discs.as_deref_mut(), &mut left);
         let (wave, between) = left.shared(set.w, eye.at);
         let pixel = |i: u32| (i as usize % set.w, k * HIGH + i as usize / set.w);
         let mut brush = Brush::new(r, eye, places, seen);
@@ -103,7 +108,7 @@ pub fn draw(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, places: 
         blur(&mut px, &discs, set.w);
     }
     px.iter_mut().zip(&over).for_each(|(c, over)| *c += *over);
-    px
+    (px, item, item_step, discs)
 }
 
 /// What has been seen through a pane or a lens is as blurred as without it.
@@ -183,24 +188,44 @@ struct Band<'a> {
     places: &'a Places,
     colours: &'a Colours,
     w: usize,
+    iw: usize,
+    item_step: usize,
     top: usize,
 }
 
 impl Band<'_> {
     /// Give pixels the colours of the places around them that show the same
     /// surface. Those that have none, or that these do not speak for, are `left`.
-    /// The radii of blur `discs` are filled in too, if asked for.
-    fn fill(&self, px: &mut [V3], mut discs: Option<&mut [f32]>, left: &mut Left) {
+    /// First-hit item indices and, if asked for, blur `discs` are filled in too.
+    fn fill(&self, px: &mut [V3], item: &mut [u32], mut discs: Option<&mut [f32]>, left: &mut Left) {
+        let high = px.len() / self.w;
         for x in (0..self.w).step_by(WIDE) {
             if self.colours.plain.at(x / STEP, self.top / STEP) {
                 let of = |c: [Fx8; 5]| V3x8::new(c[0], c[1], c[2]);
                 self.between(x, |x, y| of(self.colours.of.along(x, y)), |i, c| px[i] = c);
+                let step = self.item_step;
+                for y0 in (0..high).step_by(STEP) {
+                    let ids = self.places.sites.along((x / STEP) as isize, (self.top + y0) / STEP)[3].to_array();
+                    let y_end = (y0 + STEP).min(high);
+                    for y in (y0..y_end).step_by(step) {
+                        let row = &mut item[(y / step) * self.iw..];
+                        for (l, &id) in ids.iter().enumerate() {
+                            let start = x + l * STEP;
+                            if start >= self.w {
+                                break;
+                            }
+                            let end = (start + STEP).min(self.w);
+                            let v = if id >= 0.0 { id as u32 } else { u32::MAX };
+                            row[start / step..end.div_ceil(step)].fill(v);
+                        }
+                    }
+                }
                 if let Some(discs) = &mut discs {
                     let of = |x, y| V3x8::gray(disc(self.eye, &Sites::of(self.places.sites.along(x, y))));
                     self.between(x, of, |i, r| discs[i] = r.x);
                 }
             } else {
-                self.search(px, x, discs.as_deref_mut(), left);
+                self.search(px, item, x, discs.as_deref_mut(), left);
             }
         }
     }
@@ -227,7 +252,7 @@ impl Band<'_> {
     }
 
     /// Look up what each of the pixels from `x` on shows.
-    fn search(&self, px: &mut [V3], x: usize, mut discs: Option<&mut [f32]>, left: &mut Left) {
+    fn search(&self, px: &mut [V3], item_out: &mut [u32], x: usize, mut discs: Option<&mut [f32]>, left: &mut Left) {
         let high = px.len() / self.w;
         let pixel = |l: usize, by: usize| x + by + l * STEP;
         let d: [V3x8; PACKETS] = from_fn(|k| {
@@ -281,6 +306,12 @@ impl Band<'_> {
             }
             let seen = Seen::eight(met, near);
             lanes.each().for_each(|l| left.seen[y * self.w + pixel(l, by)] = seen[l]);
+            let step = self.item_step;
+            if y % step == 0 && by % step == 0 {
+                let met_item = met.item.to_array();
+                let irow = (y / step) * self.iw;
+                lanes.each().for_each(|l| item_out[irow + pixel(l, by) / step] = met_item[l] as u32);
+            }
             if (lanes & !sure).any() {
                 let hits = met.hits();
                 for l in (lanes & !sure).each() {
