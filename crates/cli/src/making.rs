@@ -117,12 +117,12 @@ fn craft(film: &Film, stuff: &Stuff) -> Option<Craft> {
     if stuff.metal > 0.5 {
         return Some(Craft::Milled);
     }
-    let mut name = unnumbered(&stuff.name).to_string();
-    while !PLAIN.contains(&&*name) {
-        match film.explain(&name).into_iter().find(|e| e.kind == Kind::Material).and_then(|e| e.parent) {
-            Some(parent) => name = parent,
+    let mut name = unnumbered(&stuff.name);
+    while !PLAIN.contains(&name) {
+        match film.origin(name) {
+            Some(origin) => name = origin,
             // One that is the film's own and no kind of another is plain.
-            None if film.subject(&[Kind::Material], &name).is_none() => break,
+            None if film.subject(&[Kind::Material], name).is_none() => break,
             None => return None,
         }
     }

@@ -95,11 +95,18 @@ pub(crate) fn explain(lib: &Library, files: &[File], word: &str) -> Vec<Entry> {
     let entry = |(kind, def): (Kind, &Rc<Def>)| Entry {
         kind,
         about: gist(&comment(files, def.span)),
-        parent: parent(lib, def).filter(|_| kind == Kind::Material).map(|p| p.name.clone()).filter(|n| !private(n)),
+        parent: if kind == Kind::Material { origin(lib, word).map(str::to_string) } else { None },
         takes: settings(lib, kind, def),
         built: if kind == Kind::Thing { built(word) } else { None },
     };
     known.filter(|_| !private(word)).map(entry).chain(color).collect()
+}
+
+/// What a material is a kind of. To explain the word takes longer: a thing may be called so too,
+/// and is built then.
+pub(crate) fn origin<'a>(lib: &'a Library, material: &str) -> Option<&'a str> {
+    let def = lib.mats.get(material).filter(|_| !private(material))?;
+    parent(lib, def).map(|p| p.name.as_str()).filter(|n| !private(n))
 }
 
 /// Words that may have been meant: spelt nearly like it, a part of it or the
@@ -265,6 +272,7 @@ mod tests {
         let built = all[0].built.as_ref().unwrap();
         assert!((built.size.y - 30.0).abs() < 1.5 && built.of.len() > 1, "{:?} {:?}", built.size, built.of);
         assert!(all[1].built.is_none());
+        assert_eq!(["bottle", "glass", "mustard", "_ivory"].map(|word| f.origin(word)), [Some("glass"), None, None, None]);
         assert_eq!((f.explain("mustard")[0].kind, f.explain("mustard")[0].about.as_str()), (Kind::Color, "#c29a2c"));
         assert!(f.explain("_ivory").is_empty() && f.explain("qwrtz").is_empty());
     }

@@ -386,6 +386,11 @@ impl Film {
         lexicon::explain(&self.lib, STD, word)
     }
 
+    /// The material that one of the library is a kind of, if it is.
+    pub fn origin(&self, material: &str) -> Option<&str> {
+        lexicon::origin(&self.lib, material)
+    }
+
     /// Words of the library that may have been meant by one that is not in it.
     pub fn like(&self, word: &str) -> Vec<&str> {
         lexicon::like(&self.lib, STD, word)
