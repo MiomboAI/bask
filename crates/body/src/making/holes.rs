@@ -3,8 +3,7 @@
 use super::form::Form;
 use super::near::measured;
 use super::spans::{across, Spans, ALONG};
-use super::{Craft, SLACK};
-use crate::solid::holes;
+use super::{round, Craft, SLACK};
 use crate::wide::{dot, W3};
 
 /// Beside a hole a wall is so many times as thick as it has to be elsewhere, for the drill
@@ -30,7 +29,7 @@ pub struct Near {
 
 /// The hole beside which there is least, and which triangles are on one that is too near.
 pub fn near_an_edge(form: &Form, all: &[Spans; 3]) -> Option<(Near, Vec<bool>)> {
-    let (holes, of) = holes(&form.body);
+    let (holes, of) = round::holes(form, 0..form.body.tri.len() as u32);
     if holes.is_empty() {
         return None;
     }

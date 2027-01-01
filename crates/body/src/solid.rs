@@ -24,6 +24,7 @@ use net::Net;
 use pieces::{next, Skin};
 use smooth::Smooth;
 use std::f64::consts::TAU;
+use std::ops::Range;
 use surface::{across, Outline, Round, Surface};
 
 /// The cosine of the angle by which a line turns at a corner: more than that of
@@ -97,9 +98,12 @@ impl Solid {
 }
 
 /// How wide the round holes of a body are that go straight on, and which of them each
-/// triangle is on, `LONE` if none.
-pub fn holes(body: &Body) -> (Vec<f64>, Vec<u32>) {
-    let faces = Faces::of(&Skin::of(body));
+/// triangle is on, `LONE` if none, if only those are looked at that `count`.
+pub fn holes(body: &Body, count: &[bool]) -> (Vec<f64>, Vec<u32>) {
+    let own: Vec<usize> = (0..body.tri.len()).filter(|t| count[*t]).collect();
+    let run = |r: &Range<usize>| own.partition_point(|t| *t < r.start)..own.partition_point(|t| *t < r.end);
+    let part = Body { tri: own.iter().map(|t| body.tri[*t]).collect(), runs: body.runs.iter().map(|(slot, r)| (*slot, run(r))).collect(), ..body.clone() };
+    let faces = Faces::of(&Skin::of(&part));
     let wide = |sheet: &Sheet| match sheet {
         Sheet::Told(Surface::Round(Round { hollow: true, outline: Outline::Line { up, far }, .. })) if up[1].abs() < 1e-3 => Some(2.0 * (far / up[0]).abs()),
         _ => None,
@@ -107,7 +111,7 @@ pub fn holes(body: &Body) -> (Vec<f64>, Vec<u32>) {
     let wide: Vec<Option<f64>> = faces.sheets.iter().map(wide).collect();
     // One that is only a part of the way around rounds an inner corner.
     let mut around = vec![0u32; wide.len()];
-    for (t, &f) in body.tri.iter().zip(&faces.of) {
+    for (t, &f) in part.tri.iter().zip(&faces.of) {
         if let (Some(_), Sheet::Told(Surface::Round(r))) = (wide[f as usize], &faces.sheets[f as usize]) {
             let [x, y] = across(r.axis);
             let n = normal(t.map(|i| crate::wide::wide(body.p[i as usize])));
@@ -121,7 +125,9 @@ pub fn holes(body: &Body) -> (Vec<f64>, Vec<u32>) {
         number[f] = all.len() as u32;
         all.extend(w);
     }
-    (all, faces.of.iter().map(|f| number[*f as usize]).collect())
+    let mut of = vec![LONE; body.tri.len()];
+    own.iter().zip(&faces.of).for_each(|(t, f)| of[*t] = number[*f as usize]);
+    (all, of)
 }
 
 /// The sides of triangles between two faces.

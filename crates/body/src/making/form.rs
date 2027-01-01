@@ -23,6 +23,9 @@ const MOST: f64 = 200_000.0;
 
 /// What is so close to a box that is looked at, cm, is looked at as well.
 const BESIDE: f64 = 0.05;
+/// From corner to corner of something round the surface turns by more than this. Less is
+/// rounding.
+const TURN: f32 = 1e-4;
 /// A box around nothing.
 const NOTHING: [W3; 2] = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
 
@@ -113,6 +116,16 @@ impl Form {
     /// For rays that go through it.
     pub fn shape(&self) -> Shape {
         Shape::new(Mesh { p: self.body.p.clone(), n: self.body.n.clone(), tri: self.body.tri.clone(), ..Mesh::default() })
+    }
+
+    /// How wide something round is of which a triangle is a part, at most, if one looks at it from
+    /// within, as at the wall of a hole: the surface looks more and more towards the other side.
+    pub fn hollow(&self, t: u32) -> Option<f64> {
+        let corners = self.body.tri[t as usize].map(|i| i as usize);
+        (0..3).map(|k| [corners[k], corners[(k + 1) % 3]]).filter_map(|[a, b]| {
+            let [way, turn] = [self.body.p[b] - self.body.p[a], self.body.n[b] - self.body.n[a]];
+            (turn.dot(way) < -TURN * way.len()).then(|| 2.0 * (way.len() / turn.len()) as f64)
+        }).reduce(f64::max)
     }
 
     /// The sides of the box around it.
