@@ -5,6 +5,7 @@
 //! have been. What the paths of the picture ask for is up to `Bounced` and
 //! `Blurred`.
 
+use crate::bodies::Inside;
 use crate::cells::Cell;
 use crate::frame::Settings;
 use crate::path::{self, Errand};
@@ -26,6 +27,7 @@ pub struct Asked {
     pub d: V3,
     pub s: f32,
     pub foot: f32,
+    pub inside: Inside,
 }
 
 /// What a place sends on of the light that it gets, its body and its interface

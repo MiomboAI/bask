@@ -2,6 +2,7 @@
 //! they share, and what crossing one of their surfaces means.
 
 use crate::matter::Matter;
+use em_base::hash::combine64;
 use em_base::{Fx8, Mx8};
 use em_scene::{Material, Slot};
 
@@ -46,7 +47,7 @@ impl Inside {
         self
     }
 
-    fn with(mut self, item: u32) -> Inside {
+    pub(crate) fn with(mut self, item: u32) -> Inside {
         if let Some(e) = self.0.iter_mut().find(|e| **e == NOTHING) {
             *e = item;
         }
@@ -74,6 +75,11 @@ impl Inside {
     /// How many times as long as in the open light takes from one place to another.
     pub fn slows(&self, matter: &Matter) -> f32 {
         self.owner(matter).map_or(1.0, Material::slows)
+    }
+
+    /// Distinguishes what fills the space here, for caches keyed by place.
+    pub fn key(&self) -> u64 {
+        self.0.into_iter().fold(0u64, |k, i| k.wrapping_add(combine64(0x9e37_79b9, i as u64)))
     }
 
     /// Meet the surface of `item`, made of `m`, from outside or from within.

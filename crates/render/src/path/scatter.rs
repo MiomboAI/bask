@@ -135,7 +135,7 @@ impl Packet<'_> {
     /// gets its light from the side of `n`.
     pub fn asked(&self, p: &Paths, l: usize, cell: Cell, n: V3) -> Asked {
         let i = self.idx[l] as usize;
-        Asked { cell, p: self.at.lane(l), n, d: p.d[i], s: p.s[i], foot: self.faces.foot.lane(l) }
+        Asked { cell, p: self.at.lane(l), n, d: p.d[i], s: p.s[i], foot: self.faces.foot.lane(l), inside: p.inside[i] }
     }
     /// Random numbers by lane for interpolating what is stored in `Cells`.
     pub fn between_cells(&self) -> impl Fn(usize) -> [f32; 3] {

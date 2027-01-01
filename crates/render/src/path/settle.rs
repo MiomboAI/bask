@@ -1,6 +1,7 @@
 //! Paths that end early because `Bounced` or `Blurred` knows what they would
 //! go on to look for, and the paths that find out what these have to know.
 
+use super::cone::Beside;
 use super::late::ALWAYS;
 use super::scatter::{Packet, NARROW, SCATTERED, WORTHWHILE};
 use super::{dim, Errand, Paths, Span, Store, Tracer, NOWHERE};
@@ -20,6 +21,9 @@ use std::ops::Range;
 const ROUGH: f32 = 0.1;
 /// Paths that go on for the sake of a dim interface, at least.
 const FEW: f32 = 0.05;
+/// Angular fan per pixel below which a curved surface spans many pixels (a
+/// water surface or glass vessel rather than a small dew bead or drop).
+const BROAD: f32 = 0.05;
 /// Stands for whatever item a path has met first, where nobody asks.
 const THERE: u32 = NOWHERE - 1;
 
@@ -61,7 +65,7 @@ pub(crate) fn received(r: &Prepared, set: &Settings, errand: Errand, places: &[(
         p.spread.fill(SCATTERED);
     }
     for (i, (a, k)) in starts.enumerate() {
-        (p.seed[i], p.index[i], p.s[i], p.weight[i], p.foot[i]) = (a.cell.key() as u32, k as u32, a.s, 1.0, a.foot);
+        (p.seed[i], p.index[i], p.s[i], p.weight[i], p.foot[i], p.inside[i]) = (a.cell.key() as u32, k as u32, a.s, 1.0, a.foot, a.inside);
         p.turn(i, a.p - a.d * (4.0 * offset(a.p) / a.d.dot(a.n).abs().max(0.05)), a.d);
     }
     tracer.trace(&mut p);
@@ -115,9 +119,21 @@ impl Tracer<'_> {
             return;
         }
         let (disc, pixel) = self.patch(p, &k.idx, k.at);
-        let ask = k.first & disc.gt(pixel * (2.0 * blurred::LEAST));
+        // Through a large in-focus curved mesh (such as water or a glass vessel)
+        // looking at an in-focus surface, per-triangle curvature jumps would
+        // switch the blur cache on and off across straight triangle edges.
+        // Keep the store wherever the curved thing is small in the picture
+        // (such as a dew bead) or either it or the place behind is out of focus.
+        let seam = |i: usize| {
+            p.beside[i] == Beside::Curved
+                && p.fan[i] < BROAD
+                && p.pane[i].disc < blurred::LEAST
+                && self.r.view.disc(p.pane[i].d, p.depth[i], p.depth[i]) < blurred::LEAST
+        };
+        let smooth = Mx8::from_bits((0..LANES).fold(0, |m, l| m | (!seam(k.idx[l] as usize) as u32) << l));
+        let ask = k.first & smooth & disc.gt(pixel * (2.0 * blurred::LEAST));
         let (at, n, disc, u) = (k.at.to_lanes(), k.outward.to_lanes(), disc.to_array(), k.between_cells());
-        let place = |l: usize| blurred::place(at[l], n[l], self.r.matter.material(k.item(l), 0), disc[l], u(l));
+        let place = |l: usize| blurred::place(at[l], n[l], self.r.matter.material(k.item(l), 0), p.inside[k.idx[l] as usize], disc[l], u(l));
         if scout {
             let asked = |l: usize| k.asked(p, l, place(l), n[l]);
             self.asked.extend(ask.each().map(asked));
@@ -167,7 +183,7 @@ impl Tracer<'_> {
             return;
         }
         let (at, n, foot, u) = (k.at.to_lanes(), k.outward.to_lanes(), k.foot().to_array(), k.between_cells());
-        let place = |l: usize| bounced::place(at[l], n[l], foot[l], u(l));
+        let place = |l: usize| bounced::place(at[l], n[l], p.inside[k.idx[l] as usize], foot[l], u(l));
         if scout {
             let asked = |l: usize| Asked { d: -n[l], ..k.asked(p, l, place(l), n[l]) };
             self.asked.extend(ask.each().map(asked));

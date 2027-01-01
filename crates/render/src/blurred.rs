@@ -9,6 +9,7 @@
 //! of the cost and with hardly any noise. It goes on only for what a smooth
 //! interface mirrors.
 
+use crate::bodies::Inside;
 use crate::cells::{side, Cell, Cells};
 use crate::frame::Settings;
 use crate::path::{self, Errand, Store};
@@ -41,9 +42,12 @@ pub struct Blurred {
 }
 
 /// The place for a point `p` with normal `n` on something made of `material`,
-/// where the radius of the blur is `disc`. Random numbers `u` interpolate.
-pub fn place(p: V3, n: V3, material: u32, disc: f32, u: [f32; 3]) -> Cell {
-    Cell::around(p, n, (disc * EDGE).min(LARGEST), u).of(combine64(side(n).1, material as u64 + 1))
+/// inside `inside`, where the radius of the blur is `disc`. Random numbers `u`
+/// interpolate.
+pub fn place(p: V3, n: V3, material: u32, inside: Inside, disc: f32, u: [f32; 3]) -> Cell {
+    let base = combine64(side(n).1, material as u64 + 1);
+    let owner = if inside == Inside::AIR { base } else { combine64(base, inside.key()) };
+    Cell::around(p, n, (disc * EDGE).min(LARGEST), u).of(owner)
 }
 
 impl Blurred {
@@ -72,5 +76,22 @@ impl Blurred {
     /// what they would if it were one from everywhere, if it is known.
     pub fn at(&self, place: Cell) -> Option<[V3; 2]> {
         self.cells.peek(place).map(|[x, y, z, a, b, c]| [V3::new(x, y, z), V3::new(a, b, c)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bounced;
+    use em_base::v3;
+
+    #[test]
+    fn air_places_keep_unmodified_keys_and_separate_media() {
+        let (p, n, u) = (v3(1.0, 2.0, 3.0), V3::Y, [0.25, 0.5, 0.75]);
+        let water = Inside::AIR.with(7);
+        assert_eq!(place(p, n, 3, Inside::AIR, 2.0, u).key(), Cell::around(p, n, (2.0 * EDGE).min(LARGEST), u).of(combine64(side(n).1, 4)).key());
+        assert_ne!(place(p, n, 3, Inside::AIR, 2.0, u).key(), place(p, n, 3, water, 2.0, u).key());
+        assert_eq!(bounced::place(p, n, Inside::AIR, 1.5, u).key(), Cell::around(p, n, 3.0, u).of(side(n).1).key());
+        assert_ne!(bounced::place(p, n, Inside::AIR, 1.5, u).key(), bounced::place(p, n, water, 1.5, u).key());
     }
 }

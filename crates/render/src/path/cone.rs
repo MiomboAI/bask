@@ -55,9 +55,18 @@ pub(super) const SURE: f32 = 1e18;
 pub(super) enum Beside {
     /// It is still on its way from the lens.
     Lens,
-    /// As `Paths::neighbours` has them.
+    /// As `Paths::neighbours` has them, bent only by flat mirrors or panes.
     Known,
+    /// As `Paths::neighbours` has them, after a curved mirror or lens.
+    Curved,
     Unknown,
+}
+
+impl Beside {
+    #[inline(always)]
+    pub(super) fn is_bent(self) -> bool {
+        matches!(self, Beside::Known | Beside::Curved)
+    }
 }
 
 /// What eight paths see by way of a mirror or a clear surface.
@@ -75,9 +84,10 @@ pub(super) struct Cone {
     pub density: Fx8,
     /// One over the largest variance along an axis that is used.
     least: f32,
-    /// Lanes whose neighbours are known, and those after the surface: sent
-    /// back and let across.
+    /// Lanes whose neighbours are known, whether the surface they met is
+    /// curved, and those after the surface: sent back and let across.
     known: Mx8,
+    curved: Mx8,
     after: [Neighbours<V3x8>; 2],
     hues: [Hues<V3x8>; 2],
 }
@@ -113,7 +123,12 @@ impl Cone {
         let lanes = lanes & self.known;
         keep(&mut p.neighbours, idx, lanes, &select(crossed, &self.after[1], &self.after[0]));
         keep(&mut p.hues, idx, lanes, &select(crossed, &self.hues[1], &self.hues[0]));
-        lanes.each().for_each(|l| p.beside[idx[l] as usize] = Beside::Known);
+        lanes.each().for_each(|l| {
+            let i = idx[l] as usize;
+            if p.beside[i] != Beside::Curved {
+                p.beside[i] = if self.curved.has(l) { Beside::Curved } else { Beside::Known };
+            }
+        });
     }
 
     /// How the neighbours lie around the path, as seen from `dist` away: the
@@ -212,7 +227,7 @@ impl Tracer<'_> {
     /// `at`.
     pub(super) fn hue(&self, p: &Paths, idx: &[u32; LANES], at: V3x8, ng: V3x8) -> V3x8 {
         // Primary rays have zero chromatic spread (`Beside::Lens`) and unknown paths return zero.
-        let bent = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.beside[idx[l] as usize] == Beside::Known) as u32) << l));
+        let bent = Mx8::from_bits((0..LANES).fold(0, |m, l| m | (p.beside[idx[l] as usize].is_bent() as u32) << l));
         if !bent.any() {
             return V3x8::zero();
         }
@@ -258,9 +273,8 @@ impl Tracer<'_> {
     /// would be if all were sharp. No blur where neighbours are not known.
     pub(super) fn patch(&self, p: &Paths, idx: &[u32; LANES], at: V3x8) -> (Fx8, Fx8) {
         let near = self.neighbours(p, idx, at);
-        let known = self.known(p, idx);
         let size = |k: usize, part: f32| (near.dp[k].len2() * near.dp[k + 1].len2()).sqrt().sqrt() * (1.0 / (again(self.set) * part));
-        (known.select(size(2, PUPIL), Fx8::zero()), size(0, FILM))
+        (self.known(p, idx).select(size(2, PUPIL), Fx8::zero()), size(0, FILM))
     }
 
     /// What the paths `idx` see by way of `f`, a perfect mirror in `lanes`.
@@ -275,7 +289,7 @@ impl Tracer<'_> {
         let mut near = self.neighbours(p, idx, f.at.p);
         let inv_cos = (-d_in.dot(f.ng)).max(Fx8::splat(0.02)).recip();
         near.land(d_in, f.ng, inv_cos);
-        let has_hue = is(&|l| beside(l) == Beside::Known);
+        let has_hue = is(&|l| beside(l).is_bent());
         let hues = if has_hue.any() {
             let mut h = kept(&p.hues, idx);
             h.pass((f.at.p - V3x8::load_at(&p.from, idx)).len());
@@ -285,6 +299,7 @@ impl Tracer<'_> {
 
         let (n, one, zero) = (bsdf.normal(), Fx8::one(), Fx8::zero());
         let (ways, slopes) = f.at.turns();
+        let curved = slopes[0].len2().gt(Fx8::splat(1e-12)) | slopes[1].len2().gt(Fx8::splat(1e-12));
         let c = Curve { n, ways, slopes: slopes.map(|v| v * f.outside.select(one, -one)) };
         let c = if slopes[0].len2().gt(zero).any() || slopes[1].len2().gt(zero).any() {
             let patch = near.dp.iter().fold(zero, |sum, p| sum + p.len2()) * again(self.set).powi(-2);
@@ -304,7 +319,7 @@ impl Tracer<'_> {
         let hues_out = [r_hues, if transmits { hues.part(d_in, &c, &bends[1], over.parts) } else { r_hues }];
         let mut cone = Cone {
             lanes: known & (back | ahead), back, share: V3x8::select(back, sent, across_share),
-            d, across: d.basis(), density: one, least: (APART * again(self.set)).powi(-2), known, after, hues: hues_out,
+            d, across: d.basis(), density: one, least: (APART * again(self.set)).powi(-2), known, curved, after, hues: hues_out,
         };
         if cone.lanes.any() {
             cone.density = cone.spread(Fx8::splat(f32::INFINITY)).1;

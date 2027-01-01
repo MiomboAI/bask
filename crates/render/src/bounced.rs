@@ -20,11 +20,13 @@
 //! What comes straight from lamps is left out: paths ask for it where they
 //! are, and `Spots` counts on it.
 
+use crate::bodies::Inside;
 use crate::cells::{side, Cell, Cells};
 use crate::frame::Settings;
 use crate::path::{self, Errand, Store};
 use crate::places::{light, scouted, Asked};
 use crate::prepare::Prepared;
+use em_base::hash::combine64;
 use em_base::V3;
 use em_geo::Ray;
 
@@ -46,10 +48,13 @@ pub struct Bounced {
     any: bool,
 }
 
-/// The place for a point `p` with normal `n`, where a path can tell things apart
-/// that are `foot` away from each other. Random numbers `u` interpolate.
-pub fn place(p: V3, n: V3, foot: f32, u: [f32; 3]) -> Cell {
-    Cell::around(p, n, foot * EDGE, u).of(side(n).1)
+/// The place for a point `p` with normal `n` inside `inside`, where a path can
+/// tell things apart that are `foot` away from each other. Random numbers `u`
+/// interpolate.
+pub fn place(p: V3, n: V3, inside: Inside, foot: f32, u: [f32; 3]) -> Cell {
+    let base = side(n).1;
+    let owner = if inside == Inside::AIR { base } else { combine64(base, inside.key()) };
+    Cell::around(p, n, foot * EDGE, u).of(owner)
 }
 
 impl Bounced {
