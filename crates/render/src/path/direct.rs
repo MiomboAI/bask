@@ -298,8 +298,9 @@ impl Tracer<'_> {
         // finds what is hardly ever looked for would weigh far too much.
         let most = V3x8::select(k.settled & !looks.at_lamp(), k.known, V3x8::gray(Fx8::splat(f32::INFINITY)));
         let (body, gloss) = ((kept.body * light).max(-most).min(most).to_lanes(), (kept.gloss * light).to_lanes());
-        let o = k.at + k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
-        let (o, d, dist) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array());
+        let step = k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
+        let o = k.at + step;
+        let (o, step, d, dist) = (o.to_lanes(), step.to_lanes(), looks.d.to_lanes(), looks.dist.to_array());
         // What is asked for in a mirror may be a spark in it.
         let mut shift = [None; LANES];
         if let Some(cone) = &k.cone {
@@ -312,7 +313,16 @@ impl Tracer<'_> {
         for l in lanes.each() {
             let i = k.idx[l] as usize;
             let goal = looks.goal(l);
-            let sight = Sight::to_light(o[l], d[l], dist[l], goal, p.s[i], combine(p.seed[i], p.index[i]));
+            // Aim finite shadow rays from the offset origin to the actual target
+            // so `step` cannot push the endpoint past a nearby emitting face.
+            let (ray_d, ray_dist) = if dist[l].is_finite() {
+                let to = d[l] * dist[l] - step[l];
+                let len = to.len();
+                if len > 0.0 && to.dot(d[l]) > 0.0 { (to / len, len) } else { (d[l], 0.0) }
+            } else {
+                (d[l], dist[l])
+            };
+            let sight = Sight::to_light(o[l], ray_d, ray_dist, goal, p.s[i], combine(p.seed[i], p.index[i]));
             let (mut way, mut edge) = (0.0, false);
             if p.log.is_some() {
                 way = since(goal, p.way[i], dist[l], p.inside[i].slows(&self.r.matter));

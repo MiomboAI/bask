@@ -124,9 +124,19 @@ fn look_out(r: &Prepared, from: &[&Asked; LANES], (pick, at): (Fx8, (Fx8, Fx8)),
     for branch in 0..r.lights.branches() {
         let looks = r.lights.at(p, &Facing::matte(n)).only(branch).sample(pick, at);
         let light = looks.radiance.luma() * around.select(Fx8::one(), looks.d.dot(n)) / looks.pdf;
-        let o = p + V3x8::select(around, looks.d, n) * offsets(p);
+        let step = V3x8::select(around, looks.d, n) * offsets(p);
+        let o = p + step;
         for l in (looks.pdf.gt(Fx8::zero()) & light.gt(Fx8::zero())).each() {
-            tell(branch, light.lane(l), Sight::to_light(o.lane(l), looks.d.lane(l), looks.dist.lane(l), looks.goal(l), from[l].s, l as u32));
+            let (d, dist) = (looks.d.lane(l), looks.dist.lane(l));
+            // Aim finite shadow rays from the offset origin to the actual target.
+            let (ray_d, ray_dist) = if dist.is_finite() {
+                let to = d * dist - step.lane(l);
+                let len = to.len();
+                if len > 0.0 && to.dot(d) > 0.0 { (to / len, len) } else { (d, 0.0) }
+            } else {
+                (d, dist)
+            };
+            tell(branch, light.lane(l), Sight::to_light(o.lane(l), ray_d, ray_dist, looks.goal(l), from[l].s, l as u32));
         }
     }
 }

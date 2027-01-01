@@ -49,6 +49,12 @@ struct Patch {
     /// Luminance times area, cd.
     power: f32,
     area: f32,
+    /// Exact area-weighted centre, bounding radius, mean normal, and minimum
+    /// alignment across the patch's triangles, independent of the sample points.
+    center: V3,
+    radius: f32,
+    normal: V3,
+    ahead: f32,
     /// Each stands for the same share of the power, or of the area when
     /// `curves` is non-empty. Neighbours in the row are neighbours in space.
     points: Vec<Point>,
@@ -135,7 +141,13 @@ impl Luminous {
             None => (q.light, q.light.luma() / patch.power),
         };
         let pdf = area_pdf * r2 / cos.abs().max(1e-6);
-        let look = Look { d, dist: r2.sqrt(), light, pdf, clears: patch.clears[back as usize] };
+        // Step just off the emitting face so shadow rays to `Goal::Place` cannot
+        // intersect the target triangle itself at close range or large coordinates.
+        let side = if back { -1.0 } else { 1.0 };
+        let aim = way + q.n * (side * offset(q.p));
+        let dist = aim.len();
+        let d = if dist > 0.0 { aim / dist } else { d };
+        let look = Look { d, dist, light, pdf, clears: patch.clears[back as usize] };
         a.back.is_none_or(|b| b == back).then_some(look)
     }
 
@@ -253,12 +265,11 @@ fn divide(matter: &Matter, item: u32, most: usize, lot: u32) -> (Vec<Patch>, Vec
         }));
     }
     let mut samples = lit(matter, &hits);
-    let area = |g: &Group| g.pieces.iter().map(|p| p.area).sum();
     let patches = samples
         .chunks_mut(POINTS * TRIES)
         .zip(&groups)
         .enumerate()
-        .map(|(k, (tried, g))| Patch::new(matter, item, combine(item ^ lot, k as u32), tried, area(g)))
+        .map(|(k, (tried, g))| Patch::new(matter, item, combine(item ^ lot, k as u32), tried, g, mesh, xf))
         .collect();
     (patches, of)
 }
@@ -340,10 +351,33 @@ fn lit(matter: &Matter, hits: &[Hit]) -> Vec<Sampled> {
 
 impl Patch {
     /// From points tried all over it.
-    fn new(matter: &Matter, item: u32, seed: u32, tried: &mut [Sampled], area: f32) -> Patch {
+    fn new(matter: &Matter, item: u32, seed: u32, tried: &mut [Sampled], g: &Group, mesh: &em_geo::Mesh, xf: em_base::Xf) -> Patch {
+        let area: f32 = g.pieces.iter().map(|p| p.area).sum();
+        let (mut c_sum, mut n_sum) = (V3::ZERO, V3::ZERO);
+        for p in &g.pieces {
+            let [a, b, c] = mesh.corners(p.tri, MIDDLE).map(|v| xf.point(v));
+            let tn = (b - a).cross(c - a);
+            c_sum += (a + b + c) * (p.area / 3.0);
+            n_sum += tn * 0.5;
+        }
+        let center = c_sum / area.max(1e-20);
+        let normal = n_sum / area.max(1e-20);
+        let n_unit = if normal.len() > 1e-6 { normal.norm() } else { V3::ZERO };
+        let (mut radius, mut ahead) = (0.0f32, 1.0f32);
+        for p in &g.pieces {
+            let [a, b, c] = mesh.corners(p.tri, MIDDLE).map(|v| xf.point(v));
+            for v in [a, b, c] {
+                radius = radius.max((v - center).len());
+            }
+            let tn = (b - a).cross(c - a).norm();
+            if n_unit != V3::ZERO {
+                ahead = ahead.min(tn.dot(n_unit));
+            }
+        }
+        let ahead = ahead.max(0.0);
         let facing = tried.iter().any(|s| s.curve.is_some());
         if facing && tried.iter().any(|s| !s.fits) {
-            return Patch { power: 0.0, area, points: vec![], curves: vec![], clears: [0.0; 2], seen: [None; 2] };
+            return Patch { power: 0.0, area, center, radius, normal, ahead, points: vec![], curves: vec![], clears: [0.0; 2], seen: [None; 2] };
         }
         let sum = tried.iter().map(|s| s.point.light.luma()).sum::<f32>();
         let power = area * sum / tried.len() as f32;
@@ -377,26 +411,40 @@ impl Patch {
                 }
             }
         }
-        let clears = [1.0, -1.0].map(|side| {
-            let passes = |(k, q): (usize, &Point)| {
-                let key = combine(item ^ 0x9a55, k as u32);
-                let (z, turn) = (1.0 - 2.0 * unit(combine(key, 0)), TAU * unit(combine(key, 1)));
-                let r = (1.0 - z * z).max(0.0).sqrt();
-                let d = (q.n * side + v3(r * turn.cos(), r * turn.sin(), z) * 0.999).norm();
-                let ray = Ray { o: q.p + q.n * (side * offset(q.p)), d, tmin: 0.0, tmax: f32::INFINITY };
-                if matter.world.hit_item(ray, MIDDLE, item).item == Hit::NONE { 1.0 } else { 1.0 - q.solid }
-            };
-            points.iter().enumerate().map(passes).sum::<f32>() / POINTS as f32
-        });
-        Patch { power, area, points, curves, clears, seen: [None; 2] }
+        // Measure self-occlusion at deterministic points independent of
+        // `points`, so tree weights never correlate with the NEE samples.
+        let clears = if points.is_empty() {
+            [0.0; 2]
+        } else {
+            let mean_solid = tried.iter().map(|s| s.point.solid).sum::<f32>() / tried.len().max(1) as f32;
+            let table = Table::new(g.pieces.len(), 1, |i, _| g.pieces[i].area);
+            [1.0, -1.0].map(|side| {
+                let passes = |k: usize| {
+                    let key = combine(item ^ 0x9a55, k as u32);
+                    let u = (k as f32 + unit(combine(key, 2))) / POINTS as f32;
+                    let at = (table.sample(u, 0.5).0 * g.pieces.len() as f32) as usize;
+                    let tri = g.pieces[at.min(g.pieces.len() - 1)].tri;
+                    let [va, vb, vc] = mesh.corners(tri, MIDDLE).map(|v| xf.point(v));
+                    let (sa, sb) = (unit(combine(key, 3)).sqrt(), unit(combine(key, 4)));
+                    let (bu, bv) = (1.0 - sa, sa * sb);
+                    let qp = va * (1.0 - bu - bv) + vb * bu + vc * bv;
+                    let qn = (vb - va).cross(vc - va).norm();
+                    let (z, turn) = (1.0 - 2.0 * unit(combine(key, 0)), TAU * unit(combine(key, 1)));
+                    let r = (1.0 - z * z).max(0.0).sqrt();
+                    let d = (qn * side + v3(r * turn.cos(), r * turn.sin(), z) * 0.999).norm();
+                    let ray = Ray { o: qp + qn * (side * offset(qp)), d, tmin: 0.0, tmax: f32::INFINITY };
+                    if matter.world.hit_item(ray, MIDDLE, item).item == Hit::NONE { 1.0 } else { 1.0 - mean_solid }
+                };
+                (0..POINTS).map(passes).sum::<f32>() / POINTS as f32
+            })
+        };
+        Patch { power, area, center, radius, normal, ahead, points, curves, clears, seen: [None; 2] }
     }
 
     /// Add the aspects of this patch, which is number `k`, to `all`.
     fn show(&mut self, k: u32, all: &mut Vec<Aspect>) {
-        let mean = |f: fn(&Point) -> V3| self.points.iter().fold(V3::ZERO, |s, p| s + f(p)) / POINTS as f32;
-        let (c, n, light) = (mean(|p| p.p), mean(|p| p.n), mean(|p| p.light));
-        let r = self.points.iter().map(|p| (p.p - c).len()).fold(0.0, f32::max);
-        let ahead = self.points.iter().map(|p| p.n.dot(n) / n.len().max(1e-6)).fold(1.0, f32::min).max(0.0);
+        let light = self.points.iter().fold(V3::ZERO, |s, p| s + p.light) / POINTS as f32;
+        let (c, n, r, ahead) = (self.center, self.normal, self.radius, self.ahead);
         let mut add = |back: Option<bool>, n: V3, share: f32| {
             let glow = Glow {
                 c,
