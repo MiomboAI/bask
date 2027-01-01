@@ -288,6 +288,8 @@ impl Builder<'_> {
                     None => None,
                 };
                 let keep = |p: V3| field.as_ref().map_or(1.0, |f| f.eval_points(&[p], 0.0)[0]);
+                // Copies change with what they sit on.
+                self.env.timed |= names.is_timed(base);
                 let parts = self.copies(&many, c, n, varied, at)?;
                 // Room each copy keeps for itself; a negative `gap` crowds them.
                 let gap = place.gap.map_or(0.0, |g| 0.5 * g.x);
@@ -295,6 +297,10 @@ impl Builder<'_> {
                 let reach: Vec<f32> = parts.iter().map(reach).collect();
                 let spots = match vals.get(SPIRAL) {
                     Some(_) => cover::spiral(base, n, keep, &mut rnd),
+                    None if self.env.timed => {
+                        let keep = |p: &[V3]| field.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(p, 0.0));
+                        cover::rooted(base, &reach, keep, seed)
+                    }
                     None => cover::strewn(base, &reach, keep, &mut rnd),
                 };
                 let press = vals.get("press").and_then(|v| v.nums()).unwrap_or_default();

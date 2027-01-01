@@ -256,6 +256,31 @@ fn covering_sets_copies_on_all_sides_and_presses_them_in() {
     assert!(volume(b) < volume(a) - 0.1, "{} vs {}", volume(b), volume(a));
 }
 
+/// Fur on a lid that closes: where it goes depends on the shape below, which is another in
+/// every frame, and so is the part that is to be covered.
+#[test]
+fn what_covers_a_changing_shape_stays_where_it_grows() {
+    let form = "k = 1-.2*t\nb = solid 9,9,9 len(p-(0,4.5,0))-3.5*k\ncover 400 ball .05 on b gap -.2";
+    for limit in ["", "where p.y-4.5+k"] {
+        let film = Film::compile(&format!("{form} {limit}\nvoid\nshot 2s on b")).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut stage = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut hairs = |frame: usize| -> Vec<(V3, V3)> {
+            let all = stage.scene(frame).unwrap_or_else(|e| panic!("{e:?}")).items;
+            let small = all.iter().filter(|i| i.shape.mesh.bounds().size().x < 0.5);
+            let at = |i: &em_scene::Item, k: usize| i.xf[k].point(i.shape.mesh.bounds().center());
+            small.map(|i| (at(i, 0), at(i, i.xf.len() - 1))).collect()
+        };
+        let all = hairs(12);
+        assert!(all.len() > 390, "{}", all.len());
+        let smeared = all.iter().filter(|(open, close)| (*close - *open).len() > 0.05).count();
+        assert!(smeared < 12, "{smeared} of {} jump while the shutter is open", all.len());
+        for (p, _) in hairs(36) {
+            let r = (p - v3(0.0, 4.5, 0.0)).len();
+            assert!((r - 3.5 * 0.7).abs() < 0.12, "{r}");
+        }
+    }
+}
+
 #[test]
 fn shapes_and_materials_are_shared_between_copies() {
     let i = items("row 5 ball 2 matte color=red");

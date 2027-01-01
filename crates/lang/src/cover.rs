@@ -2,8 +2,8 @@
 //! bun, drops on a cold glass, studs in leather.
 
 use crate::group::Solid;
-use em_base::{v3, Xf, V3};
-use em_geo::{Mesh, Shape};
+use em_base::{hash, par, v3, Xf, V3};
+use em_geo::{Mesh, Ray, Shape};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -28,6 +28,33 @@ fn stand(p: V3, n: V3) -> Xf {
     Xf { x: n.cross(z), y: n, z, o: p }
 }
 
+/// What already sits somewhere, so that the next keeps its distance.
+struct Taken {
+    cell: f32,
+    near: HashMap<[i32; 3], Vec<(V3, f32)>>,
+}
+
+impl Taken {
+    /// For copies with these radii.
+    fn new(reach: &[f32]) -> Taken {
+        Taken { cell: reach.iter().fold(1e-3f32, |m, r| m.max(2.0 * r)), near: HashMap::new() }
+    }
+
+    fn key(&self, p: V3) -> [i32; 3] {
+        [p.x, p.y, p.z].map(|c| (c / self.cell).floor() as i32)
+    }
+
+    fn is_free(&self, p: V3, r: f32) -> bool {
+        let c = self.key(p);
+        let around = (0..27).map(|i| [c[0] + i % 3 - 1, c[1] + i / 3 % 3 - 1, c[2] + i / 9 - 1]);
+        around.filter_map(|c| self.near.get(&c)).flatten().all(|(q, s)| (*q - p).len() > (r + s) * 0.9)
+    }
+
+    fn take(&mut self, p: V3, r: f32) {
+        self.near.entry(self.key(p)).or_default().push((p, r));
+    }
+}
+
 /// `n` places spread evenly over `base`, no closer than the copies' radii
 /// allow. `keep` is the share of places wanted at a point.
 pub fn strewn(base: &Solid, reach: &[f32], keep: impl Fn(V3) -> f32, rnd: &mut impl FnMut() -> f32) -> Vec<Option<Xf>> {
@@ -35,16 +62,12 @@ pub fn strewn(base: &Solid, reach: &[f32], keep: impl Fn(V3) -> f32, rnd: &mut i
     let mut sum = 0.0;
     let mut table: Vec<(f32, usize, usize)> = vec![];
     for (k, piece) in base.group.pieces.iter().enumerate().filter(|p| !p.1.slight) {
-        let m = &piece.shape.mesh;
-        for t in 0..m.tri.len() {
-            let [a, b, c] = m.tri[t].map(|i| piece.xf.point(m.p[i as usize]));
-            sum += (b - a).cross(c - a).len();
+        for t in 0..piece.shape.mesh.tri.len() {
+            sum += twice_area(&piece.shape.mesh, &piece.xf, t);
             table.push((sum, k, t));
         }
     }
-    let cell = reach.iter().fold(1e-3f32, |m, r| m.max(2.0 * r));
-    let key = |p: V3| [p.x, p.y, p.z].map(|c| (c / cell).floor() as i32);
-    let mut near: HashMap<[i32; 3], Vec<(V3, f32)>> = HashMap::new();
+    let mut taken = Taken::new(reach);
     let mut place = |r: f32| -> Option<Xf> {
         for _ in 0..60 {
             let u = rnd() * sum;
@@ -55,17 +78,91 @@ pub fn strewn(base: &Solid, reach: &[f32], keep: impl Fn(V3) -> f32, rnd: &mut i
             }
             let piece = &base.group.pieces[k];
             let (p, n) = surface_at(&piece.shape.mesh, &piece.xf, t, u, v);
-            let c = key(p);
-            let around = (0..27).map(|i| [c[0] + i % 3 - 1, c[1] + i / 3 % 3 - 1, c[2] + i / 9 - 1]);
-            let free = around.filter_map(|c| near.get(&c)).flatten().all(|(q, s)| (*q - p).len() > (r + s) * 0.9);
+            let free = taken.is_free(p, r);
             if rnd() < keep(p) && free {
-                near.entry(c).or_default().push((p, r));
+                taken.take(p, r);
                 return Some(stand(p, n));
             }
         }
         None
     };
     reach.iter().map(|&r| place(r)).collect()
+}
+
+/// The same over something that changes its shape. Its triangles are others in every frame, so
+/// each copy has straight lines of its own instead, always the same ones, and sits where the
+/// first of them goes through the surface in a place that is wanted. Lines that come from all
+/// sides alike meet every part of a surface as often as it is large. `keep` answers for many
+/// points at once.
+pub fn rooted(base: &Solid, reach: &[f32], keep: impl Fn(&[V3]) -> Vec<f32> + Sync, seed: u64) -> Vec<Option<Xf>> {
+    // As many lines for each copy at a time, so often, and as many copies for one processor.
+    const LINES: u32 = 8;
+    const ROUNDS: u32 = 50;
+    const SHARE: usize = 256;
+    let solids: Vec<(Arc<Shape>, Xf)> = base.group.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
+    let area = |(s, xf): &(Arc<Shape>, Xf)| (0..s.mesh.tri.len()).map(|t| twice_area(&s.mesh, xf, t)).sum::<f32>();
+    let areas: Vec<f32> = solids.iter().map(area).collect();
+    let all: f32 = areas.iter().sum();
+    let own = |i: usize, line: u32, n: u32| {
+        let copy = hash::combine(hash::combine(seed as u32, (seed >> 32) as u32), i as u32);
+        hash::unit(hash::combine(hash::combine(copy, line), n))
+    };
+    // Where a line of copy `i` goes through the solid that it is for.
+    let through = |i: usize, line: u32, out: &mut Vec<(V3, V3)>| {
+        let u = |n| own(i, line, n);
+        let mut left = u(0) * all;
+        let which = areas.iter().position(|a| {
+            left -= a;
+            left < 0.0
+        });
+        let Some((shape, xf)) = which.map(|k| &solids[k]) else { return };
+        let (middle, far) = (shape.bounds().center(), 0.5 * shape.bounds().size().len());
+        let (y, a, b) = (2.0 * u(1) - 1.0, TAU * u(2), TAU * u(3));
+        let flat = (1.0 - y * y).max(0.0).sqrt();
+        let d = v3(flat * a.cos(), y, flat * a.sin());
+        let (side, up) = d.basis();
+        let o = middle + (side * b.cos() + up * b.sin()) * (far * u(4).sqrt()) - d * (1.01 * far);
+        let mut ray = Ray { o, d, tmin: 0.0, tmax: 2.02 * far };
+        while let (Some((u, v, t)), _) = shape.hit(&mut ray, 0.0) {
+            out.push(surface_at(&shape.mesh, xf, t as usize, u, v));
+            (ray.tmin, ray.tmax) = (ray.tmax + 1e-4 * far, 2.02 * far);
+        }
+    };
+    let mut spots = vec![None; reach.len()];
+    let mut taken = Taken::new(reach);
+    let mut open: Vec<usize> = (0..reach.len()).collect();
+    for round in 0..ROUNDS {
+        // The places that are wanted for each copy, in the order of its lines.
+        let found = par::map(open.len().div_ceil(SHARE), |k| {
+            let (mut met, mut whose) = (vec![], vec![]);
+            for &i in open.iter().skip(k * SHARE).take(SHARE) {
+                for line in round * LINES..(round + 1) * LINES {
+                    through(i, line, &mut met);
+                    whose.resize(met.len(), (i, line));
+                }
+            }
+            let share = keep(&met.iter().map(|m| m.0).collect::<Vec<_>>());
+            let wanted = |(_, ((i, line), share)): &(_, ((usize, u32), f32))| own(*i, *line, 5) < *share;
+            met.into_iter().zip(whose.into_iter().zip(share)).filter(wanted).map(|(m, ((i, _), _))| (i, m)).collect::<Vec<_>>()
+        });
+        for (i, (p, n)) in found.into_iter().flatten() {
+            if spots[i].is_none() && taken.is_free(p, reach[i]) {
+                taken.take(p, reach[i]);
+                spots[i] = Some(stand(p, n));
+            }
+        }
+        open.retain(|&i| spots[i].is_none());
+        if open.is_empty() {
+            break;
+        }
+    }
+    spots
+}
+
+/// Twice the area of triangle `t`.
+fn twice_area(m: &Mesh, xf: &Xf, t: usize) -> f32 {
+    let [a, b, c] = m.tri[t].map(|i| xf.point(m.p[i as usize]));
+    (b - a).cross(c - a).len()
 }
 
 /// `n` places along the spiral plants grow by, around the vertical axis: twice

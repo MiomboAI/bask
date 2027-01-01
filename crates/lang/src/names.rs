@@ -94,6 +94,11 @@ impl Names {
         self.parts.extend(words.iter().map(|w| (w.to_string(), n.clone())));
     }
 
+    /// Whether what `solid` is the body of depends on the clock.
+    pub fn is_timed(&self, solid: &Rc<Solid>) -> bool {
+        self.all.iter().chain(self.parts.values()).any(|n| n.timed && Rc::ptr_eq(&n.solid, solid))
+    }
+
     /// Add what another block made; its words win.
     pub fn extend(&mut self, o: &Names) {
         let base = self.all.len();
