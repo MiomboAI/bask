@@ -11,11 +11,13 @@ use em_field::Machine;
 use std::ops::Range;
 
 /// Tiles along the longer side of a window.
-const TILES: (f32, f32) = (4.0, 28.0);
+const TILES: (f32, f32) = (4.0, 48.0);
 /// Pixels per tile where the limits above allow.
 const TILE: f32 = 10.0;
+/// Probe beams along each side of a tile in the coarse pass.
+const PROBE: u32 = 2;
 /// Most cells along the side of a tile.
-const FINEST: f32 = 32.0;
+const FINEST: f32 = 64.0;
 /// Widest distance between beams relative to what blurs them.
 const GAP: f32 = 0.6;
 /// Beams followed together.
@@ -38,36 +40,70 @@ impl Cast {
         let long = window.size[0].max(window.size[1]);
         let side = long / (long / (px * TILE)).clamp(TILES.0, TILES.1);
         let tiles = window.size.map(|s| (s / side).ceil().max(1.0) as usize);
-        Cast { window, light, item, tiles, fine: vec![1; tiles[0] * tiles[1]] }
+        Cast { window, light, item, tiles, fine: vec![PROBE; tiles[0] * tiles[1]] }
     }
 
     pub fn cells(&self) -> u64 {
         self.fine.iter().map(|&m| (m * m) as u64).sum()
     }
 
-    /// Divide tiles by what their first beams showed. `blur` is the smallest
-    /// detail that matters where a beam landed.
-    pub fn refine(&mut self, landed: &[Landing], blur: impl Fn(V3) -> f32) {
-        let mut need = vec![(0.0f32, 0.0f32); self.fine.len()];
+    /// Divide tiles by what their first beams showed. `sees` tells whether a
+    /// beam lands where the camera looks (directly or through refraction), and
+    /// `blur` is the smallest detail that matters there.
+    pub fn refine(&mut self, landed: &[Landing], sees: impl Fn(&super::beam::Beam) -> bool, blur: impl Fn(V3, bool) -> f32) {
+        let mut need = vec![(0.0f32, 0.0f32, 0.0f32); self.fine.len()];
         for Landing { beam: b, .. } in landed {
-            let (n, w) = &mut need[b.tile as usize];
+            let t = b.tile as usize;
+            let in_view = sees(b);
+            let g = b.gap(blur(b.o, in_view)) / GAP * self.fine[t] as f32;
+            let (n, w, most) = &mut need[t];
             let power = b.power.luma();
-            *n += power * b.gap(blur(b.o)) / GAP;
+            *n += power * g;
             *w += power;
+            *most = most.max(g);
         }
-        let need: Vec<f32> = need.iter().map(|(n, w)| n / w.max(1e-30)).collect();
-        // An edge of the pattern may hide in the tile next to a lit one.
+        // Blend mean and peak across the tile's probes so one beam near a focus
+        // cannot starve the rest of the tile.
+        let need: Vec<f32> = need.iter().map(|(n, w, most)| 0.5 * (n / w.max(1e-30) + *most)).collect();
+        // An edge of the pattern or of the frame may hide in a neighbouring tile.
         let [nu, nv] = self.tiles;
         for (i, m) in self.fine.iter_mut().enumerate() {
             let (x, y) = (i % nu, i / nu);
-            let near = (y.max(1) - 1..=(y + 1).min(nv - 1)).flat_map(|y| (x.max(1) - 1..=(x + 1).min(nu - 1)).map(move |x| y * nu + x));
-            *m = near.map(|k| need[k]).fold(1.0, f32::max).ceil().min(FINEST) as u32;
+            let mut want = 1.0f32;
+            for yy in y.max(1) - 1..=(y + 1).min(nv - 1) {
+                for xx in x.max(1) - 1..=(x + 1).min(nu - 1) {
+                    want = want.max(need[yy * nu + xx]);
+                }
+            }
+            *m = want.ceil().min(FINEST) as u32;
         }
+        self.smooth();
     }
 
-    /// Divide every tile `k` times as finely.
+    /// Divide every tile `k` times as finely, keeping neighbouring tiles within
+    /// a factor of two so no sharp step can open a dark seam at a tile border.
     pub fn scale(&mut self, k: f32) {
         self.fine.iter_mut().for_each(|m| *m = (*m as f32 * k).round().max(1.0) as u32);
+        self.smooth();
+    }
+
+    /// Step resolution down by at most half across each tile edge.
+    fn smooth(&mut self) {
+        let [nu, nv] = self.tiles;
+        for rev in [false, true] {
+            for idx in 0..nu * nv {
+                let i = if rev { nu * nv - 1 - idx } else { idx };
+                let (x, y) = (i % nu, i / nu);
+                let mut m = self.fine[i];
+                if (!rev && x > 0) || (rev && x + 1 < nu) {
+                    m = m.max(self.fine[if rev { i + 1 } else { i - 1 }].div_ceil(2));
+                }
+                if (!rev && y > 0) || (rev && y + 1 < nv) {
+                    m = m.max(self.fine[if rev { i + nu } else { i - nu }].div_ceil(2));
+                }
+                self.fine[i] = m;
+            }
+        }
     }
 
     /// Send the beams of some tiles.

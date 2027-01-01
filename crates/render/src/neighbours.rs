@@ -71,11 +71,18 @@ pub struct Neighbours<V, const N: usize = 4> {
 /// How blue light runs beside red, for bodies described for yellow light.
 pub type Hues<V> = Neighbours<V, 1>;
 
-/// Where the light of the three channels of a picture lies between red (0) and
-/// blue (1), against yellow; and how wide each of them is. From the spectrum of
-/// sunlight, the response of the eye and the indices of water; those of glass
-/// lie alike.
-pub const CHANNELS: [(f32, f32); 3] = [(-0.24, 0.15), (0.23, 0.18), (1.18, 0.28)];
+/// Spectral bands across visible sunlight, from red (~630 nm) through amber,
+/// green and cyan (~495 nm) to blue (~455 nm): offset in units of `(n_F - n_C)`
+/// against yellow (matching measured water: n ≈ 1.3315 at 656 nm, 1.3334 at
+/// 588 nm, 1.3375 at 486 nm, 1.3407 at 434 nm), standard deviation within the
+/// band, and each band's share of the three picture channels (summing to one).
+pub const SPECTRUM: [(f32, f32, [f32; 3]); 5] = [
+    (-0.218, 0.080, [0.5570, 0.0341, 0.0000]),
+    (0.027, 0.076, [0.3887, 0.2666, 0.0008]),
+    (0.300, 0.082, [0.0523, 0.4330, 0.0551]),
+    (0.610, 0.096, [0.0020, 0.2227, 0.3709]),
+    (0.991, 0.145, [0.0000, 0.0436, 0.5732]),
+];
 
 /// Shading normal at a point and how it changes along the surface: for a step
 /// `v` by the sum of `slope * v.dot(way)`.

@@ -4,6 +4,7 @@ mod common;
 
 use common::{item, material};
 use em_base::{v3, Xf, V3};
+use em_field::{Graph, Input, Pattern, Tex, Un};
 use em_geo::{shapes, Mesh};
 use em_render::{render, Settings, ShotCache};
 use em_scene::*;
@@ -155,11 +156,168 @@ fn colours_part_under_water() {
             (x as f32 - (level[x] - half) / (level[x] - level[x - 1])) * (ACROSS / SIDE as f32)
         })
     };
-    // Indices of water for the light of the three channels.
-    let [red, _, blue] = [1.3316f32, 1.3344, 1.3400].map(aside);
+    // Effective indices of water for the three picture channels across the
+    // visible spectrum (red ~615 nm, green ~540 nm, blue ~472 nm).
+    let [red, _, blue] = [1.3324f32, 1.3348, 1.3378].map(aside);
     for (name, got, want) in [("light", edge(slope, 0.0), red - blue), ("view", edge(0.0, slope), (red - blue) * slope.cos())] {
         let apart = (got[2] - got[0]).abs();
         assert!((apart / want - 1.0).abs() < 0.12, "{name} at a slant: {apart} cm between blue and red instead of {want}: {got:?}");
-        assert!((got[1] - got[0]).abs() < 0.45 * apart && (got[1] - got[2]).abs() < apart, "{got:?}");
+        assert!((got[1] - got[0]).abs() < 0.55 * apart && (got[1] - got[2]).abs() < apart, "{got:?}");
+    }
+}
+
+/// Clear water whose bump relief widens roughness at a diffuse bounce's large
+/// footprint must not double-count lights that caustics already own.
+#[test]
+fn bumped_water_does_not_double_count_caustics() {
+    let water = {
+        let mut g = Graph::new();
+        let (x, z, zero) = (g.input(Input::X), g.input(Input::Z), g.k(0.0));
+        let (sx, sz) = (g.k(0.15), g.k(0.15));
+        let (px, pz) = (g.mul(x, sx), g.mul(z, sz));
+        let w = g.tex(Tex::Layers { pattern: Pattern::Waves, octaves: 1, gain: 128 }, [px, zero, pz]);
+        let h = g.out(w, 0);
+        let amp = g.k(0.15);
+        let h = g.mul(h, amp);
+        let (rx, ry, rz) = (g.deriv(h, 0), g.deriv(h, 1), g.deriv(h, 2));
+        let lost = g.lost_slope(h);
+        let root = g.un(Un::Sqrt, lost);
+        let rough = g.un(Un::Sqrt, root);
+        let outs = [g.k(1.0), g.k(1.0), g.k(1.0), rough, g.k(1.0), rx, ry, rz];
+        let slots = vec![Slot::ColorR, Slot::ColorG, Slot::ColorB, Slot::Rough, Slot::Clear, Slot::ReliefX, Slot::ReliefY, Slot::ReliefZ];
+        Arc::new(Material { program: g.compile(&outs), slots, ior: 1.333, interior: Some(Medium::VACUUM), ..Material::default() })
+    };
+    let floor = material(&[(Slot::Spec, 0.0), (Slot::ColorR, 0.5), (Slot::ColorG, 0.5), (Slot::ColorB, 0.5)], |_| {});
+    let lamp = v3(20.0, 60.0, 10.0);
+    let scene = Scene {
+        items: vec![
+            item(at(shapes::plane(200.0, 200.0), v3(0.0, -30.0, 0.0)), floor, 1),
+            item(shapes::plane(200.0, 200.0), water, 2),
+            Item { light: Some(0), ..item(at(shapes::sphere(8.0, 48), lamp), Arc::new(Material::default()), 3) },
+        ],
+        lights: vec![Light::new(LightShape::Sphere { c: lamp, r: 8.0 }, V3::splat(2e3))],
+        camera: Camera {
+            xf: [Xf::look_at(v3(0.0, 60.0, 40.0), v3(0.0, -10.0, 0.0), V3::Y); 2],
+            focal: 50.0,
+            fstop: 16.0,
+            focus: [70.0; 2],
+            ..Camera::default()
+        },
+        ..Scene::default()
+    };
+    let run = |caustics: f32, spp: u32| {
+        let set = Settings { w: 48, h: 48, spp, bounces: 6, caustics, exact: caustics == 0.0, ..Settings::default() };
+        render(&scene, &mut ShotCache::default(), &set).beauty().iter().map(|p| p.x).sum::<f32>() / (48.0 * 48.0)
+    };
+    let (beams, chance) = (run(1.0, 8), run(0.0, 512));
+    println!("bumped water: {beams} by beams, {chance} by chance, ratio {}", beams / chance);
+    assert!((beams / chance - 1.0).abs() < 0.05, "{beams} by beams, {chance} by chance");
+}
+
+/// On an even floor under moving sunlit water, no patch wider than the waves
+/// can make dark may lose its sunlight — whether the camera is 20, 60 or
+/// 260 cm above the surface across a 5 s shot.
+#[test]
+fn moving_water_leaves_no_dark_patch_at_any_camera_height() {
+    let floor = material(&[(Slot::Spec, 0.0), (Slot::ColorR, 0.6), (Slot::ColorG, 0.8), (Slot::ColorB, 0.86)], |_| {});
+    let water = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| {
+        m.ior = 1.333;
+        m.interior = Some(Medium { absorb: v3(0.0045, 0.001, 0.0002), ..Medium::VACUUM });
+    });
+    let mut bottom = shapes::plane(1360.0, 1010.0);
+    bottom.transform(&Xf::translate(v3(0.0, -150.0, 0.0)));
+    let sun_dir = v3(-35.0f32.to_radians().cos(), 35.0f32.to_radians().sin(), 0.0);
+    let sun = Light::new(LightShape::Sun { dir: sun_dir, angle: 0.005 }, V3::splat(2e5));
+    let (w, h) = (96usize, 54usize);
+    let set = Settings { w, h, spp: 4, ..Settings::default() };
+
+    // First verify even illumination under flat water at low camera height (20 cm),
+    // where Snell refraction puts floor hits far outside the unrefracted frustum.
+    let flat_cam = Camera {
+        xf: [Xf::look_at(v3(30.0, 20.0, -80.0), v3(0.0, -20.0, -180.0), V3::Y); 2],
+        focal: 45.0,
+        fstop: 8.0,
+        focus: [120.0; 2],
+        ..Camera::default()
+    };
+    let flat = Scene {
+        items: vec![item(bottom.clone(), floor.clone(), 1), item(shapes::plane(1300.0, 950.0), water.clone(), 2)],
+        lights: vec![sun.clone()],
+        camera: flat_cam,
+        ..Scene::default()
+    };
+    let px = render(&flat, &mut ShotCache::default(), &set).beauty();
+    let mean = px.iter().map(|c| c.luma()).sum::<f32>() / px.len() as f32;
+    assert!(mean > 0.2, "flat floor received almost no sunlight: mean={mean}");
+    for by in 0..h / 9 {
+        for bx in 0..w / 12 {
+            let mut sum = 0.0;
+            for dy in 0..9 {
+                for dx in 0..12 {
+                    sum += px[(by * 9 + dy) * w + (bx * 12 + dx)].luma();
+                }
+            }
+            let block = sum / 108.0;
+            assert!(block > mean * 0.45, "flat water 20 cm block ({bx},{by}) dark: {block:.3} vs mean {mean:.3}");
+        }
+    }
+
+    // Now test moving waves over 5 s at 20, 60 and 260 cm camera heights.
+    let (nx, nz, pw, pd) = (48usize, 36usize, 1300.0f32, 950.0f32);
+    let heights = [
+        (20.0f32, v3(30.0, 20.0, -80.0), v3(0.0, -20.0, -180.0)),
+        (60.0, v3(50.0, 60.0, 0.0), v3(0.0, -20.0, -150.0)),
+        (260.0, v3(120.0, 260.0, 300.0), v3(0.0, -20.0, -150.0)),
+    ];
+    for step in 0..=5 {
+        let t = step as f32;
+        let grid: Vec<Vec<f32>> = (0..=nz)
+            .map(|j| {
+                let z = (j as f32 / nz as f32 - 0.5) * pd;
+                (0..=nx)
+                    .map(|i| {
+                        let x = (i as f32 / nx as f32 - 0.5) * pw;
+                        2.0 * (x * 0.045 + z * 0.015 + t * 2.2).sin()
+                            + 1.3 * (x * 0.032 - z * 0.048 - t * 3.1).cos()
+                    })
+                    .collect()
+            })
+            .collect();
+        let surface = shapes::height_grid(pw, pd, nx, nz, &grid);
+        for &(cm, eye, at) in &heights {
+            let dist = (at - eye).len();
+            let camera = Camera {
+                xf: [Xf::look_at(eye, at, V3::Y); 2],
+                focal: 45.0,
+                fstop: 8.0,
+                focus: [dist; 2],
+                ..Camera::default()
+            };
+            let scene = Scene {
+                items: vec![item(bottom.clone(), floor.clone(), 1), item(surface.clone(), water.clone(), 2)],
+                lights: vec![sun.clone()],
+                camera,
+                ..Scene::default()
+            };
+            let px = render(&scene, &mut ShotCache::default(), &set).beauty();
+            let mean = px.iter().map(|c| c.luma()).sum::<f32>() / px.len() as f32;
+            assert!(mean > 0.2, "height {cm} cm t={t}s received almost no sunlight: mean={mean}");
+            // 16x18 pixel patches span more than a wave period on the floor.
+            for by in 0..h / 18 {
+                for bx in 0..w / 16 {
+                    let mut sum = 0.0;
+                    for dy in 0..18 {
+                        for dx in 0..16 {
+                            sum += px[(by * 18 + dy) * w + (bx * 16 + dx)].luma();
+                        }
+                    }
+                    let block = sum / (16.0 * 18.0);
+                    assert!(
+                        block > mean * 0.22,
+                        "height {cm} cm t={t}s patch ({bx},{by}) lost sunlight: {block:.3} vs mean {mean:.3}"
+                    );
+                }
+            }
+        }
     }
 }

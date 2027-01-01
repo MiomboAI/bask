@@ -4,7 +4,7 @@
 use super::late::{since, ALWAYS};
 use super::scatter::Packet;
 use super::shadow::ShadowRay;
-use super::{dim, Errand, Paths, Tracer, LANES, WORTH};
+use super::{dim, Chain, Errand, Paths, Tracer, LANES, WORTH};
 use crate::frame::Part;
 use crate::lights::{Lit, Looks};
 use crate::matter::Sight;
@@ -244,7 +244,25 @@ impl Tracer<'_> {
         let mut choice = Choice::new();
         // Where lamps have bodies, no lamp lights its own.
         let own_lamp = p.log.as_ref().map(|_| Ix8::from_array(from_fn(|l| self.r.scene.items[k.item(l) as usize].light.map_or(-1, |i| i as i32))));
+        // A path that already left a rough surface must not ask a clear surface
+        // for a light whose caustics through that item are already accounted
+        // for, even when filtered bump relief widens its lobe at bounce scale.
+        let bounced = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.chain[k.idx[l] as usize] != Chain::Seen) as u32) << l));
+        let owned_by_caustics = |found: &Looks| {
+            if !(bounced & found.at_lamp()).any() {
+                return Mx8::splat(false);
+            }
+            let lamps = found.lamp.to_array();
+            Mx8::from_bits((0..LANES).fold(0, |m, l| {
+                let skip = bounced.has(l) && lamps[l] >= 0 && self.r.caustics.owns(lamps[l] as u32, k.item(l));
+                m | (skip as u32) << l
+            }))
+        };
         let mut offer_look = |found: Looks, seen: Mx8, mis_pdf: Fx8, scale: Fx8| {
+            let seen = seen & !owned_by_caustics(&found);
+            if !seen.any() {
+                return;
+            }
             let mut e = k.bsdf.eval(found.d);
             e.pdf = e.pdf * k.pdf_scale;
             if let Some(cone) = &k.cone {

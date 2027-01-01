@@ -120,6 +120,10 @@ impl Packet<'_> {
     pub fn is_opaque(&self) -> bool {
         !self.m.lets_light_through() && !self.m.drives(Slot::Clear)
     }
+    /// Air-side face of a solid clear body, such as water.
+    pub fn is_clear_surface(&self) -> Mx8 {
+        Mx8::splat(self.m.drives(Slot::Clear) && !self.m.thin) & self.faces.outside
+    }
     pub fn item(&self, l: usize) -> u32 {
         self.faces.item[l]
     }
@@ -545,7 +549,11 @@ impl Tracer<'_> {
         (s.diffuse | k.told).select(found, Fx8::splat(f32::INFINITY)).store_at(&mut p.found, idx, on);
         f.foot.store_at(&mut p.foot, idx, on);
         self.softened(k.blur, s.width).store_at(&mut p.blur, idx, on);
-        let opened = (s.width * OPENS).clamp(NARROW, SCATTERED);
+        let refracted = crossed & !s.diffuse & Mx8::splat(clear && !k.m.thin);
+        let opened = refracted.select(
+            (s.width * (one - k.over.eta.recip()).abs() * (OPENS * 0.5)).min(Fx8::splat(SCATTERED)),
+            (s.width * OPENS).clamp(NARROW, SCATTERED),
+        );
         Fx8::load_at(&p.spread, idx).max(opened).store_at(&mut p.spread, idx, on & !s.mirror);
         if (on & s.mirror).any() {
             // Balls and drops show all around them within a few pixels.
@@ -560,10 +568,14 @@ impl Tracer<'_> {
             p.beside[i] = Beside::Unknown;
             p.split_sun[i] = k.first.has(l) && has_sun;
             p.chain[i] = match (pure.has(l), p.chain[i]) {
+                (true, Chain::Seen) if k.shines.has(l) && !crossed.has(l) => Chain::Shone,
                 (true, Chain::Seen) => Chain::Seen,
                 (true, _) => Chain::Past(f.item[l]),
                 (false, _) if k.far.has(l) => Chain::Crossed,
-                (false, _) if k.shines.has(l) && !s.diffuse.has(l) => Chain::Shone,
+                (false, _) if k.shines.has(l) && !s.diffuse.has(l) && !crossed.has(l) => Chain::Shone,
+                // Bounced rays crossing a clear body whose caustics are owned
+                // must stay `Past` even if filtered bump widened its lobe.
+                (false, prev) if prev != Chain::Seen && !s.diffuse.has(l) && self.r.caustics.owns_item(f.item[l]) => Chain::Past(f.item[l]),
                 (false, _) if s.mirror.has(l) => Chain::Seen,
                 (false, _) => Chain::Wide,
             };

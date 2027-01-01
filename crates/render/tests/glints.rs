@@ -152,3 +152,51 @@ fn the_sun_in_smooth_surfaces_is_as_bright_as_it_should_be() {
         assert!(told < luck * most, "{name}: off by {told}, by chance by {luck}");
     }
 }
+
+/// Rippling clear water (`clear = 1, rough = 0`) reflects the sun cleanly into
+/// `Part::Shine` without double-counting against mirror paths.
+#[test]
+fn clear_ripples_glint_in_the_sun() {
+    let mut g = Graph::new();
+    let (x, z) = (g.input(Input::X), g.input(Input::Z));
+    let wave = |g: &mut Graph, n: N, steep: f32| {
+        let (turn, steep) = (g.k(std::f32::consts::TAU / 2.0), g.k(steep));
+        let turned = g.mul(n, turn);
+        let cos = g.un(Un::Cos, turned);
+        g.mul(cos, steep)
+    };
+    let outs = [g.k(1.0), g.k(1.0), g.k(1.0), g.k(0.0), g.k(1.0), wave(&mut g, x, 0.12), wave(&mut g, z, 0.12)];
+    let slots = vec![Slot::ColorR, Slot::ColorG, Slot::ColorB, Slot::Rough, Slot::Clear, Slot::ReliefX, Slot::ReliefZ];
+    let water = Arc::new(Material { program: g.compile(&outs), slots, ior: 1.333, interior: Some(Medium::VACUUM), ..Material::default() });
+    let dir = v3(0.0, 20.0, -28.0).norm();
+    let scene = Scene {
+        items: vec![item(shapes::plane(40.0, 40.0), water, 1)],
+        env: Env::Sky(Sky { sun: dir, ..Sky::default() }),
+        camera: Camera {
+            xf: [Xf::look_at(v3(0.0, 20.0, 28.0), V3::ZERO, V3::Y); 2],
+            focal: 150.0,
+            fstop: 16.0,
+            focus: [34.4; 2],
+            ..Camera::default()
+        },
+        ..Scene::default()
+    };
+    let run = |exact: bool, spp: u32, seed: u32| {
+        let set = Settings { w: 32, h: 32, spp, seed, exact, caustics: if exact { 0.0 } else { 1.0 }, ..Settings::default() };
+        let f = render(&scene, &mut ShotCache::default(), &set);
+        let beauty: Vec<f32> = f.beauty().iter().map(|p| p.x).collect();
+        let shine: f32 = f.shine.light.mean.iter().map(|p| p.x).sum();
+        (beauty, shine)
+    };
+    let (chance, _) = run(true, 4096, 1);
+    let told: Vec<(Vec<f32>, f32)> = (0..16).map(|seed| run(false, 4, seed)).collect();
+    let sum = |p: &[f32]| p.iter().sum::<f32>();
+    let mean = told.iter().map(|(p, _)| sum(p)).sum::<f32>() / told.len() as f32;
+    let shine_mean = told.iter().map(|(_, s)| *s).sum::<f32>() / told.len() as f32;
+    let off = |p: &[f32]| (p.iter().zip(&chance).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / p.len() as f32).sqrt() / (sum(&chance) / p.len() as f32);
+    let (err_told, err_luck) = (off(&told[0].0), off(&run(true, 4, 1).0));
+    println!("clear water: ratio={}, shine_share={}, err_told={err_told}, err_luck={err_luck}", mean / sum(&chance), shine_mean / mean);
+    assert!(shine_mean > 0.1 * mean, "sun glints must land in Part::Shine: {shine_mean} of {mean}");
+    assert!((mean / sum(&chance) - 1.0).abs() < 0.08, "ratio {}: {mean} vs {}", mean / sum(&chance), sum(&chance));
+    assert!(err_told < err_luck * 0.6, "err_told {err_told} vs err_luck {err_luck}");
+}

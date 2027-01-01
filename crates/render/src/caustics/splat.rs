@@ -2,7 +2,7 @@
 //! ones that cover a point.
 
 use super::follow::Landing;
-use crate::neighbours::{CHANNELS, PEAK, REACH};
+use crate::neighbours::{PEAK, REACH, SPECTRUM};
 use crate::patches::Patches;
 use crate::path::ALWAYS;
 use em_base::{Aabb, Fx8, Ix8, Mx8, V3x8, V3};
@@ -47,29 +47,32 @@ pub struct Splat {
 }
 
 impl Splat {
-    /// The footprints of a beam where it landed, blurred by `blur` cm: one, or one
-    /// for every channel if its colours have parted. Of beams fainter than `faint`
-    /// only some are kept, each standing for others like it; `u` decides.
-    pub fn landed(landing: &Landing, blur: f32, faint: f32, u: f32) -> impl Iterator<Item = Splat> {
+    /// Append the footprints of a beam where it landed, blurred by `blur` cm:
+    /// one, or one for each spectral band if its colours have parted. Of beams
+    /// fainter than `faint` only some are kept, each standing for others like
+    /// it; `u` decides.
+    #[inline(never)]
+    pub fn landed(landing: &Landing, blur: f32, faint: f32, u: f32, out: &mut Vec<Splat>) {
         let whole = Splat::new(landing, blur, V3::ZERO, V3::ZERO);
         let share = (whole.flux.luma() / faint).min(1.0);
+        if u >= share {
+            return;
+        }
+        let inv = 1.0 / share;
         let hue = landing.beam.hues.dp[0];
-        let apart = hue.dot(whole.g[0]).hypot(hue.dot(whole.g[1])) > PARTED;
-        let of = move |k: usize| match apart {
-            false => (k == 0).then_some(whole),
-            true => {
-                let ((aside, wide), mut only) = (CHANNELS[k], V3::ZERO);
-                only[k] = 1.0;
-                let s = Splat::new(landing, blur, hue * aside, hue * wide);
-                Some(Splat { flux: s.flux * only, ..s })
-            }
-        };
-        let kept: [Option<Splat>; 3] = if u < share { from_fn(of) } else { [None; 3] };
-        kept.into_iter().flatten().map(move |s| Splat { flux: s.flux / share, ..s })
+        if hue.dot(whole.g[0]).hypot(hue.dot(whole.g[1])) <= PARTED {
+            out.push(Splat { flux: whole.flux * inv, ..whole });
+            return;
+        }
+        for (aside, wide, rgb) in SPECTRUM {
+            let s = Splat::new(landing, blur, hue * aside, hue * wide);
+            out.push(Splat { flux: s.flux * V3::new(rgb[0], rgb[1], rgb[2]) * inv, ..s });
+        }
     }
 
     /// The footprint of a beam with its middle `aside` of where it landed, and
     /// wider by the deviation `wide`.
+    #[inline(never)]
     fn new(landing: &Landing, blur: f32, aside: V3, wide: V3) -> Splat {
         let Landing { beam, n, item } = landing;
         let (a, b) = beam.d.basis();

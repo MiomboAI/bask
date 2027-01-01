@@ -76,8 +76,13 @@ impl Tracer<'_> {
     /// Request shadow rays to the sun for its image in the surfaces that `lanes`
     /// see, and leave it out of all other light that these send on.
     pub(super) fn shine(&mut self, p: &Paths, k: &mut Packet, lanes: Mx8) {
-        let (Some((dir, size)), true) = (self.shining(), k.is_opaque()) else { return };
-        k.shines = lanes & !k.bsdf.is_rough(SMOOTH) & !k.bsdf.is_pure_mirror();
+        let Some((dir, size)) = self.shining() else { return };
+        let curved = (k.tilt()[0].len2() + k.tilt()[1].len2()).gt(Fx8::splat(1e-8));
+        let opaque = Mx8::splat(k.is_opaque()) & !k.bsdf.is_pure_mirror();
+        // Rippling clear water reflects the sun as glints across each pixel;
+        // flat panes keep their sharp mirror disc.
+        let clear = k.is_clear_surface() & curved;
+        k.shines = lanes & !k.bsdf.is_rough(SMOOTH) & (opaque | clear);
         let may = k.shines & self.r.lights.sun_may_reach(k.at);
         if !may.any() {
             return;

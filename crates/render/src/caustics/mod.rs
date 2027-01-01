@@ -21,14 +21,14 @@ pub use splat::Found;
 
 use crate::cells::{Cell, Cells};
 use crate::frame::Settings;
-use crate::neighbours::CHANNELS;
+use crate::neighbours::SPECTRUM;
 use crate::path::surface::{look_up, surface, Faces};
 use crate::prepare::Prepared;
 use cast::Cast;
-use em_base::{hash, Fx8, V3x8, LANES, V3};
+use em_base::{hash, v3, Aabb, Fx8, V3x8, LANES, V3};
 use em_field::Machine;
 use em_geo::Hit;
-use em_scene::Slot;
+use em_scene::{LightShape, Slot};
 use em_shade::Bsdf;
 use splat::{Splat, Splats};
 use std::array::from_fn;
@@ -46,10 +46,10 @@ const SMALLEST: f32 = 2.0;
 const DIM: f32 = 3e-3;
 /// Deviation of the blur that makes a cell stand for its surroundings, in
 /// edges.
-const SOFT: f32 = 0.35;
+const SOFT: f32 = 0.28;
 /// Blur of the patches of light where they are looked at, in pixels: that of
 /// a cell and of interpolating between cells.
-const BLUR: f32 = 0.45;
+const BLUR: f32 = 0.35;
 /// Ways of light that are kept in a cell. Light through the side of a glass and
 /// through its foot may both be there, and that from a mirror. And how many
 /// numbers that makes, with the share of the sun by colours.
@@ -58,7 +58,7 @@ const AGES: usize = WAYS + 3;
 /// Colours seen this many pixels apart are looked up apart.
 const APART: f32 = 0.1;
 /// How much coarser patches may be where the camera does not look.
-const UNSEEN: f32 = 8.0;
+const UNSEEN: f32 = 6.0;
 
 #[derive(Default)]
 pub struct Caustics {
@@ -88,17 +88,22 @@ impl Caustics {
         let mut casts = vec![];
         for &item in &glass {
             let it = &r.matter.world.items[item as usize];
-            let corners = [0.0, 1.0].map(|s| it.shape.bounds().corners().map(|c| it.at(s).point(c))).concat();
+            let full = [0.0, 1.0].map(|s| it.shape.bounds().corners().map(|c| it.at(s).point(c))).concat();
             let whole = it.bounds();
-            let px = r.view.pixel(whole.center());
+            let near = (whole.size().len() > 2500.0).then(|| visible_bounds(r, item, whole)).flatten();
             for (i, l) in lights.iter().enumerate() {
-                let lamps = aim::patches(l, whole.center(), WIDEST);
+                let (scope, corners) = match (near, &l.shape) {
+                    (Some(b), LightShape::Sun { .. }) => (b, b.corners().to_vec()),
+                    _ => (whole, full.clone()),
+                };
+                let px = r.view.pixel(scope.center());
+                let lamps = aim::patches(l, scope.center(), WIDEST);
                 let windows: Vec<_> = lamps.iter().filter_map(|p| aim::Window::new(*p, &corners)).collect();
                 if windows.is_empty() || windows.len() < lamps.len() {
                     continue;
                 }
                 owned[i * items + item as usize] = true;
-                if whole.size().len() >= px * SMALLEST {
+                if scope.size().len() >= px * SMALLEST {
                     casts.extend(windows.into_iter().map(|w| Cast::new(w, i as u32, item, px)));
                 }
             }
@@ -107,19 +112,30 @@ impl Caustics {
         // Detail that would be lost anyway.
         let squares = set.squares();
         let grain = squares.side as f32;
-        let blur = |p: V3| r.view.pixel(p) * grain * BLUR * if r.view.sees(p) { 1.0 } else { UNSEEN };
+        let eye = r.view.eye();
+        // A floor point seen through water or glass appears lifted to where
+        // Snell's law bends the view ray across the surface, which can lie
+        // inside the frame even when both the floor hit and the sun entry do not.
+        let sees = |b: &beam::Beam| {
+            let entry = b.o - b.d * b.leg;
+            if r.view.sees(b.o) || r.view.sees(entry) {
+                return true;
+            }
+            let n = b.inside.ior(&r.matter);
+            n > 1.01 && refracted_seen(r, eye, b.o, entry.y, n)
+        };
+        let blur = |p: V3, in_view: bool| r.view.pixel(p) * grain * BLUR * if in_view { 1.0 } else { UNSEEN };
         let first = cast::send(r, &casts, None);
-        casts.iter_mut().zip(&first).for_each(|(c, landed)| c.refine(landed, blur));
+        casts.iter_mut().zip(&first).for_each(|(c, landed)| c.refine(landed, sees, blur));
         let cells: u64 = casts.iter().map(|c| c.cells()).sum();
-        let most = (squares.len() as f32 * BEAMS).clamp(1e4, 1e6);
+        let most = (squares.len() as f32 * BEAMS).clamp(1e4, 6e5);
         let fine = set.caustics * if set.exact { EXACT } else { 1.0 };
         casts.iter_mut().for_each(|c| c.scale(fine * (most / cells as f32).sqrt().min(1.0)));
         let landed = cast::send(r, &casts, set.exact.then_some(set.seed));
-        let splats: Vec<Splat> = landed
-            .iter()
-            .flatten()
-            .flat_map(|l| Splat::landed(l, 0.1 * blur(l.beam.o), r.lights.level(l.beam.o) * DIM, hash::unit(l.beam.key)))
-            .collect();
+        let mut splats = Vec::new();
+        for l in landed.into_iter().flatten() {
+            Splat::landed(&l, 0.1 * blur(l.beam.o, sees(&l.beam)), r.lights.level(l.beam.o) * DIM, hash::unit(l.beam.key), &mut splats);
+        }
         Caustics { splats: Splats::new(splats), cells: Cells::new(squares.len() * 4), ages: OnceLock::new(), grain, owned, items }
     }
 
@@ -133,13 +149,27 @@ impl Caustics {
         if hue.len2() < (APART * size).powi(2) {
             return self.at(item, p, n, size, u);
         }
-        let all = CHANNELS.map(|(aside, _)| self.at(item, p + hue * aside, n, size, u));
-        let flux = V3::new(all[0].map_or(0.0, |f| f.flux.x), all[1].map_or(0.0, |f| f.flux.y), all[2].map_or(0.0, |f| f.flux.z));
-        let d = all.into_iter().flatten().fold(V3::ZERO, |s, f| s + f.d * f.flux.max_comp());
+        let span = hue.len();
+        let mut flux = V3::ZERO;
+        let mut d = V3::ZERO;
+        for (aside, wide, rgb) in SPECTRUM {
+            let weight = V3::new(rgb[0], rgb[1], rgb[2]);
+            // Five narrow spectral bands resolve water dispersion smoothly with
+            // one lookup each; only very wide dispersion splits a band in two.
+            let split = span * wide > 0.65 * size;
+            let (taps, share) = if split { (2, 0.5) } else { (1, 1.0) };
+            for k in 0..taps {
+                let off = if split { -1.0 + 2.0 * k as f32 } else { 0.0 };
+                if let Some(f) = self.at(item, p + hue * (aside + wide * off), n, size, u) {
+                    let v = f.flux * weight * share;
+                    flux += v;
+                    d += f.d * v.luma();
+                }
+            }
+        }
         (flux.max_comp() > 0.0).then(|| Found { flux, d: d.norm() })
     }
 
-    #[inline(always)]
     fn at(&self, item: u32, p: V3, n: V3, size: f32, u: [f32; 3]) -> Option<Found> {
         if self.splats.is_empty() {
             return None;
@@ -172,6 +202,62 @@ impl Caustics {
     pub fn owns(&self, light: u32, item: u32) -> bool {
         self.owned.get(light as usize * self.items + item as usize).copied().unwrap_or(false)
     }
+
+    /// Does `at` account for any light that meets `item` first?
+    #[inline(always)]
+    pub fn owns_item(&self, item: u32) -> bool {
+        (item as usize) < self.items && self.owned.iter().skip(item as usize).step_by(self.items).any(|&o| o)
+    }
+}
+
+/// Would the camera at `eye` see `p` through a horizontal surface at height
+/// `level` separating air from a medium of index `ior`?
+fn refracted_seen(r: &Prepared, eye: V3, p: V3, level: f32, ior: f32) -> bool {
+    let (he, hf) = (eye.y - level, level - p.y);
+    if he <= 0.0 || hf <= 0.0 {
+        return false;
+    }
+    let (dx, dz) = (p.x - eye.x, p.z - eye.z);
+    let dist = dx.hypot(dz);
+    if dist < 1e-4 {
+        return r.view.sees(v3(p.x, level, p.z));
+    }
+    // Snell's law on the surface: r_e / hypot(r_e, he) = ior * r_f / hypot(r_f, hf).
+    let max_rf = hf / (ior * ior - 1.0).max(1e-3).sqrt();
+    let (mut lo, mut hi) = ((dist - max_rf).max(0.0), dist);
+    for _ in 0..6 {
+        let mid = 0.5 * (lo + hi);
+        let rf = dist - mid;
+        if mid / mid.hypot(he) < ior * rf / rf.hypot(hf) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let t = 0.5 * (lo + hi) / dist;
+    r.view.sees(v3(eye.x + dx * t, level, eye.z + dz * t))
+}
+
+/// Bounds of the part of a wide clear body, such as an open sea or lake, that
+/// lies within the camera's view close enough for caustics to resolve.
+fn visible_bounds(r: &Prepared, item: u32, whole: Aabb) -> Option<Aabb> {
+    let it = &r.matter.world.items[item as usize];
+    let xf = it.at(0.0);
+    let eye = r.view.eye();
+    let pts = &it.shape.mesh.p;
+    let step = (pts.len() / 200_000).max(1);
+    let mut seen = Aabb::EMPTY;
+    for &p in pts.iter().step_by(step) {
+        let wp = xf.point(p);
+        if r.view.sees(wp) && (wp - eye).len2() < 3500.0 * 3500.0 {
+            seen.grow(wp);
+        }
+    }
+    if seen.is_empty() {
+        return None;
+    }
+    let pad = v3(300.0, 50.0, 300.0);
+    Some(Aabb::new((seen.lo - pad).max(whole.lo), (seen.hi + pad).min(whole.hi)))
 }
 
 /// Does any part of an item act as a lens or a mirror? No light passes by way
