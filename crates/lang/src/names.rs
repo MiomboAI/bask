@@ -78,6 +78,17 @@ impl Names {
         self.all.push(n);
     }
 
+    /// Enter many objects that all go by the same `words`; the last one wins each word.
+    pub fn enter_many(&mut self, words: &[&str], items: impl ExactSizeIterator<Item = Named>) {
+        if items.len() == 0 {
+            return;
+        }
+        self.all.reserve(items.len());
+        self.all.extend(items);
+        let last = self.all.len() - 1;
+        self.by_word.extend(words.iter().map(|w| (w.to_string(), last)));
+    }
+
     /// Let the thing this block stands on be spoken of as one of `words`.
     pub fn stand_on(&mut self, words: &[&str], n: &Named) {
         self.parts.extend(words.iter().map(|w| (w.to_string(), n.clone())));

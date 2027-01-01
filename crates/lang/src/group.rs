@@ -124,6 +124,22 @@ impl Group {
         self.parts.extend(o.parts.iter().cloned());
     }
 
+    /// Add everything in `o` keeping its identities as they are.
+    pub fn append_raw(&mut self, o: &Group) {
+        self.set = if o.is_empty() { self.set } else { o.set && (self.set || self.is_empty()) };
+        let base = self.lights.len();
+        self.pieces.extend(o.pieces.iter().map(|p| Piece {
+            light: p.light.map(|l| l + base),
+            ..p.clone()
+        }));
+        self.lights.extend(o.lights.iter().cloned());
+        self.volumes.extend(o.volumes.iter().cloned());
+        self.sounds.extend(o.sounds.iter().cloned());
+        self.sims.extend(o.sims.iter().cloned());
+        self.vistas.extend(o.vistas.iter().cloned());
+        self.parts.extend(o.parts.iter().cloned());
+    }
+
     /// Add copy number `i` of what is repeated here.
     pub fn repeat(&mut self, o: &Group, i: usize) {
         self.append(o, i as u64);
@@ -226,9 +242,10 @@ impl Group {
     }
 }
 
-/// The points that lie farthest out in some direction or other.
-fn farthest(points: &[V3]) -> Vec<V3> {
-    const N: usize = 128;
+const FARTHEST_DIRS: usize = 128;
+
+/// For each of the directions spread over the sphere, the point farthest out in it.
+fn farthest_by_dir(points: &[V3]) -> [Option<V3>; FARTHEST_DIRS] {
     /// So many points in a row are looked at only if the box around them reaches out far
     /// enough.
     const ROW: usize = 32;
@@ -236,16 +253,16 @@ fn farthest(points: &[V3]) -> Vec<V3> {
     const SOME: usize = 23;
     // Directions spread evenly over the sphere.
     let way = |k: usize| {
-        let (y, a) = (1.0 - 2.0 * (k as f32 + 0.5) / N as f32, k as f32 * 2.399_963);
+        let (y, a) = (1.0 - 2.0 * (k as f32 + 0.5) / FARTHEST_DIRS as f32, k as f32 * 2.399_963);
         let r = (1.0 - y * y).sqrt();
         v3(r * a.cos(), y, r * a.sin())
     };
-    let ways: [V3x8; N / LANES] = from_fn(|k| V3x8::from_lanes(|l| way(k * LANES + l)));
+    let ways: [V3x8; FARTHEST_DIRS / LANES] = from_fn(|k| V3x8::from_lanes(|l| way(k * LANES + l)));
     let none = Fx8::splat(f32::NEG_INFINITY);
     let far = |d: &V3x8, p: &V3| d.x * p.x + d.y * p.y + d.z * p.z;
     // Of two the second one counts where the first is not a number.
     let least = ways.map(|d| points.iter().step_by(SOME).fold(none, |least, p| far(&d, p).max(least)));
-    let mut best = [(none, V3x8::zero()); N / LANES];
+    let mut best = [(none, V3x8::zero()); FARTHEST_DIRS / LANES];
     for row in points.chunks(ROW) {
         let mut around = Aabb::EMPTY;
         row.iter().for_each(|p| around.grow(*p));
@@ -263,8 +280,22 @@ fn farthest(points: &[V3]) -> Vec<V3> {
             }
         }
     }
-    let all = best.iter().flat_map(|(far, at)| far.to_array().into_iter().zip(at.to_lanes()));
-    all.filter(|(far, _)| far.is_finite()).map(|(_, p)| p).collect()
+    let mut out = [None; FARTHEST_DIRS];
+    for (chunk, (far, at)) in best.iter().enumerate() {
+        let fars = far.to_array();
+        let pts = at.to_lanes();
+        for l in 0..LANES {
+            if fars[l].is_finite() {
+                out[chunk * LANES + l] = Some(pts[l]);
+            }
+        }
+    }
+    out
+}
+
+/// The points that lie farthest out in some direction or other.
+fn farthest(points: &[V3]) -> Vec<V3> {
+    farthest_by_dir(points).into_iter().flatten().collect()
 }
 
 /// A finished object that others can stand on, with a ray index built on
@@ -357,6 +388,22 @@ impl Solid {
             && a.pieces.iter().zip(&b.pieces).all(|(a, b)| told(a) == told(b))
     }
 
+    /// A copy shifted by `offset` with `id` on each piece, keeping its bounds without
+    /// re-transforming every shape.
+    pub fn translated(&self, offset: V3, id: u64) -> Rc<Solid> {
+        let pieces = self
+            .group
+            .pieces
+            .iter()
+            .map(|p| Piece { xf: Xf { o: p.xf.o + offset, ..p.xf }, id, ..p.clone() })
+            .collect();
+        let group = Group { pieces, set: self.group.set, copies: self.group.copies, ..Group::default() };
+        let bounds = Aabb::new(self.bounds.lo + offset, self.bounds.hi + offset);
+        let reach = Aabb::new(self.reach.lo + offset, self.reach.hi + offset);
+        let (world, few, feet, peaks, outline) = Default::default();
+        Rc::new(Solid { bounds, reach, group, origin: self.origin + offset, world, few, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
+    }
+
     pub fn moved(&self, m: &Xf) -> Rc<Solid> {
         let mut g = self.group.clone();
         g.transform(m);
@@ -404,13 +451,47 @@ impl Solid {
     /// included.
     pub fn outline(&self) -> &[V3] {
         self.outline.get_or_init(|| {
+            let bits = |v: f32| if v == 0.0 { 0 } else { v.to_bits() };
+            let linear_key = |shape: &Arc<Shape>, xf: &Xf| {
+                (
+                    Arc::as_ptr(shape) as usize,
+                    [bits(xf.x.x), bits(xf.x.y), bits(xf.x.z), bits(xf.y.x), bits(xf.y.y), bits(xf.y.z), bits(xf.z.x), bits(xf.z.y), bits(xf.z.z)],
+                )
+            };
             let mut shapes: HashMap<*const Shape, Vec<V3>> = HashMap::new();
-            let all = self.group.solids().flat_map(|(p, xf)| {
-                let own = shapes.entry(Arc::as_ptr(&p.shape)).or_insert_with(|| farthest(&p.shape.mesh.p));
-                own.iter().map(|q| xf.point(*q)).collect::<Vec<_>>()
-            });
+            let mut buckets: HashMap<(usize, [u32; 9]), (&Arc<Shape>, Xf, Vec<V3>)> = HashMap::new();
+            for (p, xf) in self.group.solids() {
+                let key = linear_key(&p.shape, &xf);
+                buckets
+                    .entry(key)
+                    .or_insert_with(|| (&p.shape, Xf { o: V3::ZERO, ..xf }, vec![]))
+                    .2
+                    .push(xf.o);
+            }
+            let mut all = vec![];
+            for (_, (shape, linear, origins)) in buckets {
+                let own = shapes.entry(Arc::as_ptr(shape)).or_insert_with(|| farthest(&shape.mesh.p));
+                if origins.len() <= 2 {
+                    for o in origins {
+                        let xf = Xf { o, ..linear };
+                        all.extend(own.iter().map(|q| xf.point(*q)));
+                    }
+                } else {
+                    // For copies that differ only in position, the farthest point in any direction
+                    // is the sum of the farthest point of the shape and the farthest position.
+                    let turned: Vec<V3> = own.iter().map(|q| linear.vector(*q)).collect();
+                    let best_q = farthest_by_dir(&turned);
+                    let best_o = farthest_by_dir(&origins);
+                    for (q, o) in best_q.into_iter().zip(best_o) {
+                        if let (Some(q), Some(o)) = (q, o) {
+                            all.push(q + o);
+                        }
+                    }
+                }
+            }
             let flames = self.group.volumes.iter().filter(|v| v.emit != V3::ZERO);
-            farthest(&all.chain(flames.flat_map(|v| v.bounds.corners().map(|p| v.inv.inverse().point(p)))).collect::<Vec<_>>())
+            all.extend(flames.flat_map(|v| v.bounds.corners().map(|p| v.inv.inverse().point(p))));
+            farthest(&all)
         })
     }
 
@@ -660,6 +741,27 @@ mod tests {
         // A named part still stops rays anywhere on the whole object.
         let part = Solid::part(&s, vec![v3(10.0, 0.0, 0.0), v3(11.0, 1.0, 1.0)]);
         assert!(part.cast(v3(0.0, 2.0, 20.0), -V3::Z).is_some());
+    }
+
+    #[test]
+    fn translated_copies_keep_the_exact_outline() {
+        let g = made("for i 16\n  box .6,.4,.8 at i%4*2,floor(i/8)*1.5,floor(i/4)%2*2");
+        let s = Solid::new(g.clone());
+        let mut all = vec![];
+        for (p, xf) in g.solids() {
+            all.extend(p.shape.mesh.p.iter().map(|q| xf.point(*q)));
+        }
+        let brute = farthest_by_dir(&all);
+        let fast = farthest_by_dir(s.outline());
+        for k in 0..FARTHEST_DIRS {
+            let way = |k: usize| {
+                let (y, a) = (1.0 - 2.0 * (k as f32 + 0.5) / FARTHEST_DIRS as f32, k as f32 * 2.399_963);
+                let r = (1.0 - y * y).sqrt();
+                v3(r * a.cos(), y, r * a.sin())
+            };
+            let d = way(k);
+            assert!((d.dot(brute[k].unwrap()) - d.dot(fast[k].unwrap())).abs() < 1e-4, "dir {k}");
+        }
     }
 
     #[test]

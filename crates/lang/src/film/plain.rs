@@ -51,7 +51,7 @@ impl Film {
     /// than that takes is spent on it.
     pub fn shapes<S: Fn(&Aabb) -> f32>(&self, shot: usize, t: f32, cache: &mut Cache, sees: impl Fn(&Scene) -> S) -> Fallible<Shapes> {
         self.coarsely(shot, cache, sees, |physics, cache| {
-            let mut stage = self.set_up(shot, std::mem::take(physics), std::mem::take(cache))?;
+            let mut stage = self.set_up(shot, std::mem::take(physics), std::mem::take(cache), None)?;
             let shapes = stage.shapes(t)?;
             (*physics, *cache) = (stage.physics, stage.cache);
             Ok(shapes)
@@ -92,7 +92,7 @@ impl Film {
             let first = std::mem::replace(&mut cache.grain, if risen { Grain::rough() } else { Grain::default() });
             cache.new_shot();
             cache.bakes.care = Care::Glance;
-            let played = rehearse(self, shot, cache);
+            let played = rehearse(self, shot, cache).map(|(p, _)| p);
             cache.bakes.care = Care::Film;
             physics = played?;
             cache.new_shot();

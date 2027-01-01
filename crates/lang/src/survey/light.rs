@@ -53,8 +53,8 @@ pub struct Lamp {
     pub from: Option<&'static str>,
 }
 
-/// `about` are points of what the shot is about.
-pub(crate) fn lighting(view: &Picture, place: Option<&Surroundings>, about: &[V3], lamps: Vec<Lamp>) -> Lighting {
+/// `about` are points of what the shot is about, asked for only when a sky shines.
+pub(crate) fn lighting(view: &Picture, place: Option<&Surroundings>, about: impl FnOnce() -> Vec<V3>, lamps: Vec<Lamp>) -> Lighting {
     let outside = match &view.scene.env {
         Env::Backdrop(b) => &b.scene.env,
         env => env,
@@ -63,6 +63,8 @@ pub(crate) fn lighting(view: &Picture, place: Option<&Surroundings>, about: &[V3
         Env::Sky(s) => Some(s),
         _ => None,
     };
+    let points = sky.map(|_| about());
+    let about = points.as_deref().unwrap_or(&[]);
     let walls = place.map(|p| &*p.walls);
     let over = about.iter().copied().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(V3::ZERO) + V3::Y;
     let room = |p: &Surroundings| Room { name: p.name.clone(), lamps: p.lamps, window: sky.and_then(|_| window(&p.walls, over)), narrow: p.narrow };

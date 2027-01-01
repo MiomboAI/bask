@@ -3,7 +3,7 @@
 //! where their edges merely touch, depth is lost and the eye sticks to the spot.
 
 use crate::group::Solid;
-use crate::listed::{shown, Listed};
+use crate::listed::shows_named;
 use crate::names::{Named, Names};
 use crate::survey::{spread, Grid};
 use em_base::Aabb;
@@ -27,22 +27,33 @@ pub fn touching(names: &Names, cam: &Camera, aspect: f32) -> Vec<(String, String
     names.values().for_each(|n| *kinds.entry(&n.name).or_default() += 1);
     let (eye, ahead) = (cam.xf[0].o, -cam.xf[0].z);
     let sharp = |n: &Named| spread(cam, ahead.dot(n.bounds().center() - eye)) < SOFT;
-    let single = |n: &Named| !n.blends && kinds[&*n.name] <= FEW;
-    let things: Vec<Listed> = shown(names).into_iter().filter(|l| single(&l.it) && sharp(&l.it)).collect();
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    let mut things: Vec<(String, &Named)> = vec![];
+    for n in names.values() {
+        let k = count.entry(&n.name).or_default();
+        *k += 1;
+        if shows_named(n) && !n.blends && kinds[&*n.name] <= FEW && sharp(n) {
+            let name = if *k == 1 { n.name.to_string() } else { format!("{} {k}", n.name) };
+            things.push((name, n));
+        }
+    }
+    if things.len() < 2 {
+        return vec![];
+    }
     let grid = Grid::new(cam, COLUMNS, aspect);
     let mut outlines: Vec<Option<Outline>> = things.iter().map(|_| None).collect();
     let mut out = vec![];
     for i in 0..things.len() {
         for j in i + 1..things.len() {
-            if !beside(&things[i].it.bounds(), &things[j].it.bounds()) {
+            if !beside(&things[i].1.bounds(), &things[j].1.bounds()) {
                 continue;
             }
             for k in [i, j] {
-                outlines[k].get_or_insert_with(|| Outline::new(&things[k].it.whole, &grid));
+                outlines[k].get_or_insert_with(|| Outline::new(&things[k].1.whole, &grid));
             }
             let (Some(a), Some(b)) = (&outlines[i], &outlines[j]) else { continue };
             if a.rays.iter().filter(|k| b.near[**k]).count() > CROSSING {
-                out.push((things[i].name.clone(), things[j].name.clone()));
+                out.push((things[i].0.clone(), things[j].0.clone()));
             }
         }
     }

@@ -4,9 +4,9 @@
 use crate::group::Solid;
 use crate::listed::{gathered, Listed};
 use crate::sims::{Act, Way};
+use crate::survey::Own;
 use em_base::{v3, Xf, V3};
 use std::cmp::Reverse;
-use std::collections::HashSet;
 
 /// Something that happens in a shot.
 #[derive(Clone, Debug)]
@@ -61,7 +61,7 @@ pub(crate) struct Story<'a> {
     /// every object by itself.
     pub things: [&'a [Listed]; 3],
     /// The names of those that the shot itself speaks of.
-    pub own: &'a HashSet<String>,
+    pub own: &'a Own,
     /// Scene time at which it begins, and how many seconds it takes.
     pub start: f32,
     pub dur: f32,
@@ -94,7 +94,7 @@ impl Story<'_> {
     fn event(&self, l: &Listed, acts: &[&Act], what: What) -> Event {
         let times = acts.iter().map(|a| (a.from - self.start, a.until - self.start));
         let (from, until) = times.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).unwrap_or((0.0, self.dur));
-        let own = l.all.iter().any(|name| self.own.contains(name));
+        let own = self.own.has(l);
         Event { name: l.name.clone(), kind: l.it.kind.to_string(), own, what, from, until }
     }
 

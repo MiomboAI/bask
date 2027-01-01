@@ -46,6 +46,11 @@ impl Grain {
         Grain { usual: ROUGH, first: true, ..Grain::default() }
     }
 
+    /// Whether surfaces may be made coarser than a film asks for.
+    pub(crate) fn is_active(&self) -> bool {
+        self.usual > 0.0
+    }
+
     /// Whether something can wait until it is known what there is: what grows for the lens of a shot takes long and tells nothing
     /// about how near everything else is.
     pub fn waits(&mut self) -> bool {

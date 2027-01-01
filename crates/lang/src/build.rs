@@ -23,7 +23,7 @@ use crate::material::{Mat, MatRef, Worn};
 use crate::instead;
 use crate::meant::no_thing;
 pub use crate::names::{Named, Names};
-use crate::place::Place;
+use crate::place::{Place, RELATIONS};
 use crate::prims::{self, Prim, D};
 use crate::shape::{self, Shapes, FEWER};
 use crate::shelf::Shelf;
@@ -32,7 +32,7 @@ use crate::skin::{Skin, PLAIN};
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
 use crate::vista::{self, Crop, Flock, Swell, VISTA};
-use em_base::{hash, Aabb, Xf};
+use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::Shape;
 use em_scene::Slot;
 use std::collections::{HashMap, HashSet};
@@ -353,6 +353,13 @@ impl<'a> Builder<'a> {
                 return err(s.span, format!("define {} at the top level, not inside a block", d.name));
             }
             StmtKind::For(var, e, body) => {
+                if self.depth == 0 {
+                    if let Some((g, added)) = self.cache.fixed.get(&id) {
+                        out.append_raw(g);
+                        names.extend(added);
+                        return Ok(());
+                    }
+                }
                 let (n, timed) = self.env.tracked(|env| env.value(e, s.span))?;
                 self.worn.open |= timed;
                 let n = match n.num() {
@@ -360,6 +367,11 @@ impl<'a> Builder<'a> {
                     Some(n) => return err(s.span, format!("for {var} {}: it goes from 0 to {} times", told(n), limits::THINGS)),
                     None => return err(s.span, format!("for {var} N: N is how many times, not {}", n.what())),
                 };
+                if let [Stmt { kind: StmtKind::Cmd(c), span }] = &body[..] {
+                    if self.fast_for(id, var, n, timed, c, *span, support, names, out)? {
+                        return Ok(());
+                    }
+                }
                 let refused = self.refused;
                 for i in 0..n {
                     // Where one round found no room, those after it find none.
@@ -535,7 +547,9 @@ impl<'a> Builder<'a> {
                 let mut all = group.clone();
                 all.append(&on_top, ON_TOP);
                 let own = Solid::new(group);
-                own.carry(&base, &Xf::ID);
+                if let Some(base) = base {
+                    own.carry(&base, &Xf::ID);
+                }
                 return Ok(Made { own, all, inner });
             };
             (group, place)
@@ -592,18 +606,20 @@ impl<'a> Builder<'a> {
             (own, all) = (self.let_go(own, free, false, at), self.let_go(all, free, false, at));
         }
         let own = Solid::around(all_xf.o, own);
-        own.carry(&base, &all_xf);
+        if let Some(base) = base {
+            own.carry(&base, &all_xf);
+        }
         Ok(Made { own, all, inner })
     }
 
     /// What the block under `own` puts on it, and `own` as it knows of that.
     /// What is pressed into the surface leaves dents there.
-    fn on_top(&mut self, c: &Cmd, own: &mut Group, inner: &mut Names) -> (Group, Rc<Solid>) {
+    fn on_top(&mut self, c: &Cmd, own: &mut Group, inner: &mut Names) -> (Group, Option<Rc<Solid>>) {
         let alone = [GROUP, HULL, "sow"].contains(&c.head.as_str()) || unites(c) || ARRANGE.contains(&c.head.as_str()) && !self.heaped(c);
-        let base = Solid::new(own.clone());
         if c.body.is_empty() || alone {
-            return (Group::default(), base);
+            return (Group::default(), None);
         }
+        let base = Solid::new(own.clone());
         let words: Vec<&str> = [c.head.as_str()].into_iter().chain(c.bind.as_deref()).collect();
         inner.stand_on(&words, &Named { solid: base.clone(), whole: base.clone(), ..Named::missing(&self.called(c)) });
         let g = self.block(&c.body, Some(&base), inner);
@@ -613,7 +629,174 @@ impl<'a> Builder<'a> {
             grain.coarse |= grain.leeway > 0.0;
             own.pieces.iter_mut().for_each(|p| p.shape = cover::dented(&p.shape, &p.xf, &dents, grain.leeway));
         }
-        (g, base)
+        (g, Some(base))
+    }
+
+    /// Repeat a bare primitive whose only changing argument is `at`, building the shape
+    /// and material once and placing all copies directly. Returns `false` if the loop
+    /// needs the general path.
+    fn fast_for(
+        &mut self,
+        for_id: u64,
+        var: &str,
+        n: u64,
+        count_timed: bool,
+        c: &Cmd,
+        span: Span,
+        support: Option<&Rc<Solid>>,
+        names: &mut Names,
+        out: &mut Group,
+    ) -> Result<bool> {
+        if self.depth != 0
+            || support.is_some()
+            || n <= 4
+            || self.cache.grain.is_active()
+            || !c.body.is_empty()
+            || c.bind.is_some()
+            || prims::find(&c.head).is_none()
+            || names.get(GROUND).is_some()
+            || names.get(TABLE).is_some()
+            || self.env.own("at").is_some()
+            || self.rounds + n as usize > limits::ROUNDS
+            || self.things + n as usize > limits::THINGS
+        {
+            return Ok(false);
+        }
+        let Some(at_idx) = translated_at_index(&c.args, var) else { return Ok(false) };
+        let (at_word_span, at_arg) = (c.args[at_idx].span, &c.args[at_idx + 1]);
+        if has_odd_length_unit(&at_arg.e) {
+            return Ok(false);
+        }
+        let head_hash = hash::bytes64(c.head.as_bytes());
+        let obj_seed = |i: u64| {
+            let iter_seed = hash::combine64(for_id, i + 1);
+            (iter_seed, hash::combine64(hash::combine64(iter_seed, head_hash), 1))
+        };
+        // Evaluate iteration 0 through the normal path so all argument validation,
+        // material compilation and shape construction happen identically.
+        let (iter0, seed0) = obj_seed(0);
+        let errors_before = self.errors.len();
+        let refused_before = self.refused;
+        let standing_before = self.standing.len();
+        let outer_seed = (self.env.seed, self.env.draws);
+        self.env.seed = seed0;
+        self.env.draws = 0;
+        self.env.push();
+        self.env.set(var, Val::k(0.0), false);
+        self.depth += 1;
+        let before_timed = std::mem::replace(&mut self.env.timed, false);
+        let first = self.placed(c, span, None, names).and_then(|m| self.fits(m, span, names));
+        let timed0 = std::mem::replace(&mut self.env.timed, before_timed);
+        self.depth -= 1;
+        let Ok(made0) = first else {
+            self.env.pop();
+            (self.env.seed, self.env.draws) = outer_seed;
+            self.things -= 1;
+            self.standing.truncate(standing_before);
+            return Ok(false);
+        };
+        let simple = self.errors.len() == errors_before
+            && self.refused == refused_before
+            && made0.all.pieces.len() == 1
+            && made0.own.group.pieces.len() == 1
+            && made0.all.lights.is_empty()
+            && made0.all.volumes.is_empty()
+            && made0.all.sounds.is_empty()
+            && made0.all.sims.is_empty()
+            && made0.all.vistas.is_empty()
+            && made0.all.parts.is_empty()
+            && !made0.all.set
+            && !made0.own.is_table();
+        let off0 = self.eval_at(at_arg, at_word_span, var, 0.0, seed0).ok().map(|(o, _)| o);
+        if !simple || off0.is_none_or(|o| (o - made0.own.origin).len() > 1e-6) {
+            self.env.pop();
+            (self.env.seed, self.env.draws) = outer_seed;
+            self.things -= 1;
+            self.standing.truncate(standing_before);
+            return Ok(false);
+        }
+        let off0 = off0.unwrap();
+        // Undo iteration 0's standing entry and shift the template back to the origin.
+        self.standing.truncate(standing_before);
+        let template = made0.own.translated(-off0, 0);
+        let tpl_piece = template.group.pieces[0].clone();
+        let tpl_bounds = template.bounds;
+        let name_rc: Rc<str> = c.head.clone().into();
+        let mut loop_timed = count_timed || timed0;
+        let mut for_out = Group { pieces: Vec::with_capacity(n as usize), ..Group::default() };
+        let mut named_items = Vec::with_capacity(n as usize);
+        self.standing.reserve(n as usize);
+        // Push iteration 0 using the exact result already built.
+        for_out.pieces.push(Piece {
+            id: hash::combine64(iter0, hash::combine64(seed0, made0.all.pieces[0].id)),
+            ..made0.all.pieces[0].clone()
+        });
+        self.standing.push(made0.own.bounds);
+        named_items.push(Named {
+            name: name_rc.clone(),
+            kind: name_rc.clone(),
+            whole: made0.own.clone(),
+            solid: made0.own,
+            timed: timed0,
+            blends: false,
+        });
+        for i in 1..n {
+            let (iter_seed, seed) = obj_seed(i);
+            let (offset, at_timed) = match self.eval_at(at_arg, at_word_span, var, i as f32, seed) {
+                Ok(v) => v,
+                Err(e) => {
+                    if !self.errors.contains(&e) {
+                        self.errors.push(e);
+                    }
+                    continue;
+                }
+            };
+            loop_timed |= at_timed;
+            let solid = template.translated(offset, seed);
+            let piece_id = hash::combine64(iter_seed, hash::combine64(seed, seed));
+            for_out.pieces.push(Piece { xf: Xf { o: tpl_piece.xf.o + offset, ..tpl_piece.xf }, id: piece_id, ..tpl_piece.clone() });
+            self.standing.push(Aabb::new(tpl_bounds.lo + offset, tpl_bounds.hi + offset));
+            named_items.push(Named {
+                name: name_rc.clone(),
+                kind: name_rc.clone(),
+                whole: solid.clone(),
+                solid,
+                timed: timed0 || at_timed,
+                blends: false,
+            });
+        }
+        self.env.pop();
+        (self.env.seed, self.env.draws) = outer_seed;
+        self.rounds += n as usize;
+        self.things += (n - 1) as usize;
+        self.env.timed |= loop_timed;
+        let mut for_names = Names::new();
+        for_names.enter_many(&[c.head.as_str(), LAST], named_items.into_iter());
+        names.extend(&for_names);
+        out.append_raw(&for_out);
+        if !loop_timed {
+            self.cache.fixed.insert(for_id, (Rc::new(for_out), Rc::new(for_names)));
+        }
+        Ok(true)
+    }
+
+    fn eval_at(&mut self, at_arg: &Arg, at_word_span: Span, var: &str, i: f32, seed: u64) -> Result<(V3, bool)> {
+        if let Some((nums, len)) = eval_at_fast(&at_arg.e, var, i) {
+            let slice = &nums[..len];
+            sizes::check("at", slice, Measure::Place, None, at_arg.span, false)?;
+            return Ok((offset_from_nums(slice), false));
+        }
+        self.env.seed = seed;
+        self.env.draws = 0;
+        self.env.set(var, Val::k(i), false);
+        let (val, timed) = self.env.tracked(|env| env.value(&at_arg.e, at_arg.span))?;
+        match val.nums() {
+            Some(nums) if !nums.is_empty() && nums.len() <= 3 => {
+                sizes::check("at", &nums, Measure::Place, None, at_arg.span, false)?;
+                Ok((offset_from_nums(&nums), timed))
+            }
+            _ => err(at_word_span, "at takes x,z or x,y,z"),
+        }
     }
 
     /// An object's own geometry, standing at the origin.
@@ -980,6 +1163,132 @@ impl<'a> Builder<'a> {
         let id = self.env.seed;
         let p = Piece { shape, xf: Xf::ID, mats, id, light: None, no_shadow: false, off_camera: false, slight: false };
         Group { pieces: vec![p], ..Group::default() }
+    }
+}
+
+/// Index of the sole `at` keyword when every other argument is independent of `var`
+/// and free of randomness, relations, tilt or physics.
+fn translated_at_index(args: &[Arg], var: &str) -> Option<usize> {
+    let mut at_idx = None;
+    for (i, a) in args.iter().enumerate() {
+        if let Expr::Name(w) = &a.e {
+            if w == "at" {
+                if at_idx.is_some() || i + 1 >= args.len() {
+                    return None;
+                }
+                at_idx = Some(i);
+                continue;
+            }
+            if RELATIONS.contains(&w.as_str())
+                || matches!(w.as_str(), "with" | "loose" | "push" | "spin" | "after" | "bounce" | "as" | "tilt")
+            {
+                return None;
+            }
+        }
+    }
+    let at_idx = at_idx?;
+    for (i, a) in args.iter().enumerate() {
+        if i == at_idx || i == at_idx + 1 {
+            continue;
+        }
+        if expr_varies(&a.e, var) {
+            return None;
+        }
+    }
+    Some(at_idx)
+}
+
+fn expr_varies(e: &Expr, var: &str) -> bool {
+    match e {
+        Expr::Name(n) => n == var,
+        Expr::Range(..) => true,
+        Expr::Call(f, args) => f == "rnd" || args.iter().any(|a| expr_varies(a, var)),
+        Expr::Neg(a) | Expr::Member(a, _) => expr_varies(a, var),
+        Expr::Bin(_, a, b) => expr_varies(a, var) || expr_varies(b, var),
+        Expr::Tuple(a) => a.iter().any(|e| expr_varies(e, var)),
+        Expr::Num(..) | Expr::Color(_) | Expr::Str(_) => false,
+    }
+}
+
+fn has_odd_length_unit(e: &Expr) -> bool {
+    match e {
+        Expr::Num(_, u) => *u != Unit::None && *u != Unit::Length,
+        Expr::Tuple(v) => v.iter().any(has_odd_length_unit),
+        Expr::Range(a, b) => has_odd_length_unit(a) || has_odd_length_unit(b),
+        _ => false,
+    }
+}
+
+fn offset_from_nums(n: &[f32]) -> V3 {
+    match n {
+        [x] => v3(*x, 0.0, 0.0),
+        [x, z] => v3(*x, 0.0, *z),
+        [x, y, z] => v3(*x, *y, *z),
+        _ => V3::ZERO,
+    }
+}
+
+/// Evaluate a plain numeric `at` expression over `var` without heap allocations.
+/// Falls back to `None` for anything that needs scope lookup, randomness or errors.
+fn eval_at_fast(e: &Expr, var: &str, i: f32) -> Option<([f32; 3], usize)> {
+    match e {
+        Expr::Tuple(parts) if !parts.is_empty() && parts.len() <= 3 => {
+            let mut out = [0.0; 3];
+            for (k, p) in parts.iter().enumerate() {
+                let v = eval_scalar(p, var, i)?;
+                if !v.is_finite() {
+                    return None;
+                }
+                out[k] = v;
+            }
+            Some((out, parts.len()))
+        }
+        _ => {
+            let v = eval_scalar(e, var, i)?;
+            v.is_finite().then_some(([v, 0.0, 0.0], 1))
+        }
+    }
+}
+
+fn eval_scalar(e: &Expr, var: &str, i: f32) -> Option<f32> {
+    match e {
+        Expr::Num(v, _) => Some(*v),
+        Expr::Name(n) if n == var => Some(i),
+        Expr::Name(n) if n == "pi" => Some(std::f32::consts::PI),
+        Expr::Name(n) if n == "tau" => Some(std::f32::consts::TAU),
+        Expr::Neg(a) => Some(-eval_scalar(a, var, i)?),
+        Expr::Bin(op, a, b) => {
+            let (x, y) = (eval_scalar(a, var, i)?, eval_scalar(b, var, i)?);
+            let r = match op {
+                BinOp::Add => x + y,
+                BinOp::Sub => x - y,
+                BinOp::Mul => x * y,
+                BinOp::Div => x / y,
+                BinOp::Mod => x - (x / y).floor() * y,
+                BinOp::Pow if y == 2.0 => x * x,
+                BinOp::Pow => x.max(0.0).powf(y),
+                _ => return None,
+            };
+            r.is_finite().then_some(r)
+        }
+        Expr::Call(f, args) => match (f.as_str(), args.as_slice()) {
+            ("floor", [a]) => Some(eval_scalar(a, var, i)?.floor()),
+            ("fract", [a]) => {
+                let x = eval_scalar(a, var, i)?;
+                Some(x - x.floor())
+            }
+            ("abs", [a]) => Some(eval_scalar(a, var, i)?.abs()),
+            ("sqrt", [a]) => {
+                let x = eval_scalar(a, var, i)?;
+                (x >= 0.0).then(|| x.sqrt())
+            }
+            ("sin", [a]) => Some(eval_scalar(a, var, i)?.sin()),
+            ("cos", [a]) => Some(eval_scalar(a, var, i)?.cos()),
+            ("min", [a, b]) => Some(eval_scalar(a, var, i)?.min(eval_scalar(b, var, i)?)),
+            ("max", [a, b]) => Some(eval_scalar(a, var, i)?.max(eval_scalar(b, var, i)?)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

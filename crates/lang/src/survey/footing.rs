@@ -17,7 +17,7 @@ const DEEP: f32 = 0.12;
 /// What is so many times as wide as a thing is ground for it.
 const WIDE: f32 = 4.0;
 /// So many of one kind in the air are bubbles or snow.
-const SWARM: usize = 6;
+pub(crate) const SWARM: usize = 6;
 /// Lines each way through the space that two things share.
 const LINES: usize = 12;
 
@@ -60,11 +60,15 @@ pub(crate) fn adrift(things: &[Listed], grounds: &[Ground], asked: impl Fn(&str)
 
 /// Lamps, letters and what moves may be anywhere, and what hangs has its body
 /// below the point it is held by.
-fn is_judged(l: &Listed) -> bool {
-    let s = &l.it.solid;
+pub(crate) fn is_judged_named(n: &crate::names::Named) -> bool {
+    let s = &n.solid;
     let hangs = s.origin.y > s.bounds.center().y + 0.2 * s.bounds.size().y;
     let shines = !s.group.shining().is_empty();
-    l.shows() && !l.it.blends && !l.it.timed && !s.group.pieces.is_empty() && !hangs && !shines && *l.it.kind != *"text"
+    crate::listed::shows_named(n) && !n.blends && !n.timed && !s.group.pieces.is_empty() && !hangs && !shines && *n.kind != *"text"
+}
+
+fn is_judged(l: &Listed) -> bool {
+    is_judged_named(&l.it)
 }
 
 fn astray(l: &Listed, things: &[Listed], grounds: &[Ground], asked: &impl Fn(&str) -> bool) -> Option<Adrift> {

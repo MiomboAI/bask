@@ -9,24 +9,40 @@ mod light;
 mod stuff;
 
 use crate::group::{box_span, Solid};
-use crate::listed::{gathered, shown, Listed};
+use crate::listed::{gathered, shown, shows_named, Listed};
 use crate::names::{Named, Names};
 use em_base::hash::Rng;
 use em_base::{v3, Aabb, Fx8, Mx8, Xf, LANES, V3};
 use em_geo::{Hit, PlainWorld, Ray, Rays};
 use em_scene::{Camera, Item, Material, Scene, Slot};
 use grid::crosses;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
 pub use footing::{Adrift, Off};
 pub use light::{Lamp, Lighting, Room, Sun};
-pub(crate) use footing::{adrift, Ground};
+pub(crate) use footing::{adrift, is_judged_named, Ground, SWARM};
 pub(crate) use grid::Grid;
 pub(crate) use light::lighting;
 pub(crate) use stuff::{hue, matters};
+
+/// Which objects belong to the shot at hand: every one in a single-shot film,
+/// or a named set in a multi-shot one.
+pub(crate) enum Own {
+    All,
+    Some(HashSet<String>),
+}
+
+impl Own {
+    pub fn has(&self, l: &Listed) -> bool {
+        match self {
+            Own::All => true,
+            Own::Some(set) => l.all.iter().any(|n| set.contains(n)),
+        }
+    }
+}
 
 /// Rays across the picture; enough to tell a tenth from a fifth.
 const COLUMNS: usize = 128;
@@ -127,15 +143,40 @@ impl Owned {
     }
 }
 
+/// What a bundle of eight rays met: one hit per lane for opaque surfaces, or
+/// a list of hits when rays continue through clear glass or hidden lamps.
+enum Bundle {
+    One([Hit; LANES]),
+    Many(Vec<(usize, Hit)>),
+}
+
+/// Hits along one ray, without allocating for the common single-hit case.
+enum RayHits {
+    One(Hit),
+    Many(Vec<Hit>),
+}
+
+impl RayHits {
+    fn as_slice(&self) -> &[Hit] {
+        match self {
+            RayHits::One(h) => std::slice::from_ref(h),
+            RayHits::Many(v) => v.as_slice(),
+        }
+    }
+}
+
 /// A coarse picture of a scene. No ray is sent before somebody asks what it meets.
 pub(crate) struct Picture<'a> {
     pub scene: &'a Scene,
+    camera: Camera,
     grid: Grid,
     world: Rc<OnceCell<PlainWorld>>,
     /// Index from `(shape, xf)` to the unique item number in `scene.items` (`u32::MAX` if shared).
     items: OnceCell<HashMap<ItemKey, u32>>,
-    /// What the rays of each bundle have met, each hit with the lane it is in.
-    met: Vec<OnceCell<Vec<(usize, Hit)>>>,
+    /// Slot in `bundles` for each ray bundle (`u32::MAX` while unasked), allocated on first ray.
+    met: OnceCell<RefCell<Vec<u32>>>,
+    /// Results of the bundles that have been traced so far.
+    bundles: RefCell<Vec<Bundle>>,
 }
 
 impl Picture<'_> {
@@ -145,8 +186,13 @@ impl Picture<'_> {
 
     /// A picture of another instant that has the same geometry, sharing its ray index.
     pub fn sharing(scene: &Scene, aspect: f32, world: Rc<OnceCell<PlainWorld>>) -> Picture<'_> {
-        let grid = Grid::new(&scene.camera, COLUMNS, aspect);
-        Picture { scene, met: vec![OnceCell::new(); grid.bundles()], grid, world, items: OnceCell::new() }
+        Picture::from_camera(scene, scene.camera.clone(), aspect, world)
+    }
+
+    /// The same with a different camera pose on the same scene items.
+    pub fn from_camera(scene: &Scene, camera: Camera, aspect: f32, world: Rc<OnceCell<PlainWorld>>) -> Picture<'_> {
+        let grid = Grid::new(&camera, COLUMNS, aspect);
+        Picture { scene, camera, grid, world, items: OnceCell::new(), met: OnceCell::new(), bundles: RefCell::new(vec![]) }
     }
 
     pub fn shared_world(&self) -> Rc<OnceCell<PlainWorld>> {
@@ -176,6 +222,17 @@ impl Picture<'_> {
         if solid.group.pieces.iter().any(|p| p.off_camera || p.slight) {
             return None;
         }
+        // Single-object and single-heap scenes match `scene.items` in order without a map.
+        if solid.group.pieces.len() == self.scene.items.len()
+            && solid
+                .group
+                .pieces
+                .iter()
+                .zip(&self.scene.items)
+                .all(|(p, i)| Arc::ptr_eq(&p.shape, &i.shape) && p.xf == i.xf[0])
+        {
+            return Some(Owned::All);
+        }
         let map = self.items();
         if solid.group.pieces.len() == 1 {
             let p = &solid.group.pieces[0];
@@ -203,15 +260,35 @@ impl Picture<'_> {
 
     /// What ray `k` meets on its way up to the first thing that one cannot look
     /// through, or a miss where there is none.
-    fn look(&self, k: usize) -> impl Iterator<Item = &Hit> {
-        let all = self.met[k / LANES].get_or_init(|| self.follow(self.grid.bundle(k / LANES)));
-        all.iter().filter(move |h| h.0 == k % LANES).map(|h| &h.1)
+    fn look(&self, k: usize) -> RayHits {
+        let (b, lane) = (k / LANES, k % LANES);
+        let slots = self.met.get_or_init(|| RefCell::new(vec![u32::MAX; self.grid.bundles()]));
+        let mut slot = slots.borrow()[b];
+        if slot == u32::MAX {
+            let traced = self.follow(self.grid.bundle(b));
+            let mut bundles = self.bundles.borrow_mut();
+            slot = bundles.len() as u32;
+            bundles.push(traced);
+            slots.borrow_mut()[b] = slot;
+        }
+        match &self.bundles.borrow()[slot as usize] {
+            Bundle::One(hits) => RayHits::One(hits[lane]),
+            Bundle::Many(all) => RayHits::Many(all.iter().filter(|h| h.0 == lane).map(|h| h.1).collect()),
+        }
     }
 
-    fn follow(&self, mut rays: Rays) -> Vec<(usize, Hit)> {
+    fn follow(&self, mut rays: Rays) -> Bundle {
+        let hits = self.world().hit_together(rays);
+        let plain = rays.lanes().each().all(|l| {
+            self.scene.items.get(hits[l].item as usize).is_none_or(|i| !i.off_camera && !is_clear(material(i, &hits[l])))
+        });
+        if plain {
+            return Bundle::One(hits);
+        }
         let (mut met, mut walls) = (vec![], [0; LANES]);
+        let mut first = Some(hits);
         while rays.lanes().any() {
-            let hits = self.world().hit_together(rays);
+            let hits = first.take().unwrap_or_else(|| self.world().hit_together(rays));
             let mut goes_on = |l: usize| {
                 let item = self.scene.items.get(hits[l].item as usize);
                 // Lights standing in the picture do not hide anything.
@@ -225,7 +302,7 @@ impl Picture<'_> {
             let on = rays.lanes().each().filter(|&l| goes_on(l)).fold(0, |on, l| on | 1 << l);
             rays = Rays { tmin: Fx8::from_array(hits.map(|h| h.t + 1e-3)), ..rays.only(Mx8::from_bits(on)) };
         }
-        met
+        Bundle::Many(met)
     }
 
     /// What a ray through the scene meets first: how far away and what of.
@@ -243,6 +320,13 @@ impl Picture<'_> {
     /// The same, evaluating material colours only where `need_stuff` asks for them.
     pub fn sights_with(&self, things: &[Listed], need_stuff: impl Fn(&Listed) -> bool) -> Vec<Sight> {
         let mut out: Vec<Sight> = things.iter().filter_map(|l| self.sight(l, need_stuff(l))).collect();
+        out.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.name.cmp(&b.name)));
+        out
+    }
+
+    /// The same over selected objects, without evaluating material colours.
+    pub fn sights_of<'l>(&self, things: impl IntoIterator<Item = &'l Listed>) -> Vec<Sight> {
+        let mut out: Vec<Sight> = things.into_iter().filter_map(|l| self.sight(l, false)).collect();
         out.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.name.cmp(&b.name)));
         out
     }
@@ -265,7 +349,7 @@ impl Picture<'_> {
     fn hiding(&self, l: &Listed, things: &[Listed]) -> Option<String> {
         let eye = self.grid.eye;
         let meets = |o: &Listed, d: V3| if crosses(&o.it.solid.bounds, eye, d) { o.it.solid.cast(eye, d) } else { None };
-        let ends = self.grid.meet(&l.it.solid).filter_map(|(k, _)| Some((self.grid.way(k), self.look(k).last()?.t)));
+        let ends = self.grid.meet(&l.it.solid).filter_map(|(k, _)| Some((self.grid.way(k), self.look(k).as_slice().last()?.t)));
         let mut votes: HashMap<&str, usize> = HashMap::new();
         // Some of the looks tell as much as all of them.
         for (d, t) in ends.step_by(3).take(60) {
@@ -276,7 +360,7 @@ impl Picture<'_> {
     }
 
     fn sight(&self, l: &Listed, need_stuff: bool) -> Option<Sight> {
-        let (w, h, cam, solid) = (self.grid.w, self.grid.h, &self.scene.camera, &l.it.solid);
+        let (w, h, cam, solid) = (self.grid.w, self.grid.h, &self.camera, &l.it.solid);
         // A hidden lamp only lights the picture.
         if solid.group.solids().all(|(p, _)| p.off_camera) {
             return None;
@@ -292,33 +376,28 @@ impl Picture<'_> {
                         let k = y * w + x;
                         let d = self.grid.way(k);
                         let Some((_, t_far)) = box_span(&solid.bounds, self.grid.eye, d) else { continue };
-                        let (mut own_hit, mut last, mut count) = (None, None, 0usize);
-                        for h in self.look(k) {
-                            count += 1;
-                            last = Some(h);
-                            if own_hit.is_none() && h.item != Hit::NONE && owned.has(h.item) {
-                                own_hit = Some(h);
-                            }
-                        }
+                        let looked = self.look(k);
+                        let hits = looked.as_slice();
+                        let own_hit = hits.iter().copied().find(|h| h.item != Hit::NONE && owned.has(h.item));
                         if let Some(h) = own_hit {
                             let t = h.t;
                             all += 1;
                             (left, right) = (left.min(x), right.max(x + 1));
                             (top, bottom) = (top.min(y), bottom.max(y + 1));
-                            let hit = self.look(k).find(|h| t < h.t * 1.0005 + 1e-3).unwrap_or(h);
+                            let hit = hits.iter().copied().find(|h| t < h.t * 1.0005 + 1e-3).unwrap_or(h);
                             blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(d)));
                             seen.push((hit, d));
                             continue;
                         }
                         // If the ray passed all the way past the box without hitting it, it missed.
-                        if count < WALLS && last.is_none_or(|h| h.item == Hit::NONE || h.t > t_far * 1.0005 + 1e-3) {
+                        if hits.len() < WALLS && hits.last().is_none_or(|h| h.item == Hit::NONE || h.t > t_far * 1.0005 + 1e-3) {
                             continue;
                         }
                         if let Some(t) = solid.cast(self.grid.eye, d) {
                             all += 1;
                             (left, right) = (left.min(x), right.max(x + 1));
                             (top, bottom) = (top.min(y), bottom.max(y + 1));
-                            if let Some(hit) = self.look(k).find(|h| t < h.t * 1.0005 + 1e-3) {
+                            if let Some(hit) = hits.iter().copied().find(|h| t < h.t * 1.0005 + 1e-3) {
                                 blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(d)));
                                 seen.push((hit, d));
                             }
@@ -331,7 +410,8 @@ impl Picture<'_> {
                 all += 1;
                 (left, right) = (left.min(k % w), right.max(k % w + 1));
                 (top, bottom) = (top.min(k / w), bottom.max(k / w + 1));
-                if let Some(hit) = self.look(k).find(|h| t < h.t * 1.0005 + 1e-3) {
+                let looked = self.look(k);
+                if let Some(hit) = looked.as_slice().iter().copied().find(|h| t < h.t * 1.0005 + 1e-3) {
                     let d = self.grid.way(k);
                     blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(d)));
                     seen.push((hit, d));
@@ -393,7 +473,7 @@ pub struct Missed {
 /// carries or holds a thing that shows is not missed, nor is a lamp whose
 /// light does, nor what is around the camera while something else shows. `own`
 /// are the names of what the shot itself speaks of.
-pub(crate) fn missed(things: &[Listed], seen: &[&Sight], own: &HashSet<String>, view: &Picture) -> Vec<Missed> {
+pub(crate) fn missed(things: &[Listed], seen: &[&Sight], own: &Own, view: &Picture) -> Vec<Missed> {
     let any = |l: &Listed, f: fn(&Sight) -> bool| seen.iter().any(|s| s.name == l.name && f(s));
     let (shown, lost): (Vec<&Listed>, Vec<&Listed>) = things.iter().partition(|l| any(l, Sight::shows));
     let below = |b: &Aabb, c: V3| (b.lo.x..=b.hi.x).contains(&c.x) && (b.lo.z..=b.hi.z).contains(&c.z);
@@ -403,14 +483,17 @@ pub(crate) fn missed(things: &[Listed], seen: &[&Sight], own: &HashSet<String>, 
     let told = |l: &Listed| {
         let hidden = any(l, |_| true);
         let by = if hidden { view.hiding(l, things) } else { None };
-        Missed { name: l.name.clone(), hidden, by, own: l.all.iter().any(|n| own.contains(n)) }
+        Missed { name: l.name.clone(), hidden, by, own: own.has(l) }
     };
     lost.map(told).collect()
 }
 
 /// What shines among the objects.
-pub(crate) fn shining(names: &Names) -> impl Iterator<Item = String> {
-    gathered(&shown(names)).into_iter().filter(|l| !l.it.solid.group.shining().is_empty()).map(|l| l.name)
+pub(crate) fn shining(names: &Names) -> Vec<String> {
+    if !names.values().any(|n| shows_named(n) && !n.solid.group.shining().is_empty()) {
+        return vec![];
+    }
+    gathered(&shown(names)).into_iter().filter(|l| !l.it.solid.group.shining().is_empty()).map(|l| l.name).collect()
 }
 
 /// Points of what the shot is about: the objects it speaks of, or all there
@@ -420,25 +503,51 @@ pub(crate) fn points(names: &Names, spoken: &[&Named]) -> Vec<V3> {
         return spoken.iter().flat_map(|n| n.whole.outline()).copied().collect();
     }
     let faces = |b: Aabb| [V3::Y, V3::X, -V3::X, V3::Z, -V3::Z].map(|d| b.center() + d * (b.size() * 0.5));
-    shown(names).iter().flat_map(|l| faces(l.it.bounds())).collect()
+    names.values().filter(|n| shows_named(n)).flat_map(|n| faces(n.bounds())).collect()
 }
 
 /// Pairs of objects that occupy the same space.
 pub fn collisions(names: &Names) -> Vec<Clash> {
-    let mut all: Vec<_> = shown(names).into_iter().filter(|l| !l.it.blends).map(|l| (l.name, l.it.solid)).collect();
-    all.sort_by(|a, b| a.1.bounds.lo.x.total_cmp(&b.1.bounds.lo.x));
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    let mut all: Vec<(Aabb, &Named, usize)> = vec![];
+    for n in names.values() {
+        let k = count.entry(&n.name).or_default();
+        *k += 1;
+        if shows_named(n) && !n.blends {
+            all.push((n.solid.bounds, n, *k));
+        }
+    }
+    all.sort_by(|a, b| a.0.lo.x.total_cmp(&b.0.lo.x));
+    const BLOCK: usize = 8;
+    let blocks: Vec<Aabb> = all.chunks(BLOCK).map(|c| c.iter().fold(Aabb::EMPTY, |b, (a, _, _)| b.union(a))).collect();
+    let named = |n: &Named, k: usize| if k == 1 { n.name.to_string() } else { format!("{} {k}", n.name) };
     let mut out = vec![];
     let mut tests = 0;
-    for (i, (a, x)) in all.iter().enumerate() {
-        for (b, y) in all[i + 1..].iter().take_while(|(_, y)| y.bounds.lo.x < x.bounds.hi.x) {
-            let both = Aabb::new(x.bounds.lo.max(y.bounds.lo), x.bounds.hi.min(y.bounds.hi));
+    for (i, (xb, xn, xk)) in all.iter().enumerate() {
+        let x = &xn.solid;
+        let mut j = i + 1;
+        while j < all.len() {
+            if all[j].0.lo.x >= xb.hi.x {
+                break;
+            }
+            if j % BLOCK == 0 {
+                let bb = &blocks[j / BLOCK];
+                if bb.hi.y < xb.lo.y || bb.lo.y > xb.hi.y || bb.hi.z < xb.lo.z || bb.lo.z > xb.hi.z {
+                    j += BLOCK;
+                    continue;
+                }
+            }
+            let (yb, yn, yk) = &all[j];
+            j += 1;
+            let both = Aabb::new(xb.lo.max(yb.lo), xb.hi.min(yb.hi));
             let size = both.size();
             // Objects that merely touch are resting on each other.
-            let touch = 0.02 * x.bounds.size().max_comp().min(y.bounds.size().max_comp());
+            let touch = 0.02 * xb.size().max_comp().min(yb.size().max_comp());
             if size.x.min(size.y).min(size.z) < touch.min(0.25) || tests == MOST_TESTS {
                 continue;
             }
             tests += 1;
+            let y = &yn.solid;
             // What lies below a thing's own ground is let into its support.
             let ground = x.origin.y.max(y.origin.y);
             let mut rng = Rng::new(7);
@@ -449,7 +558,7 @@ pub fn collisions(names: &Names) -> Vec<Clash> {
                 hits.iter().for_each(|p| shared.grow(*p));
                 let s = shared.size();
                 let (deep, along) = [(s.x, "x"), (s.y, "y"), (s.z, "z")].into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).expect("three axes");
-                out.push(Clash { a: a.clone(), b: b.clone(), deep, along });
+                out.push(Clash { a: named(xn, *xk), b: named(yn, *yk), deep, along });
             }
         }
     }
@@ -550,9 +659,9 @@ mod tests {
         let film = Film::compile("t = tumbler with water 70%\nbox 4 at 3,-9\nshot 2s on t").unwrap();
         let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
         let view = Picture::new(&scene, 1.5);
-        let looked = || view.met.iter().filter(|m| m.get().is_some()).count();
+        let looked = || view.bundles.borrow().len();
         assert_eq!(looked(), 0);
-        view.look(100).count();
+        let _ = view.look(100);
         assert_eq!(looked(), 1);
         let world = World::new(scene.items.iter().map(|i| Placed::new(i.shape.clone(), i.xf[0], i.xf[0])).collect());
         let mut clear = 0;
@@ -571,7 +680,7 @@ mod tests {
                 }
             }
             clear += (met.len() > 2) as u32;
-            assert_eq!(view.look(k).map(|h| h.t).collect::<Vec<_>>(), met, "ray {k}");
+            assert_eq!(view.look(k).as_slice().iter().map(|h| h.t).collect::<Vec<_>>(), met, "ray {k}");
         }
         assert!(clear > 50, "through the glass: {clear}");
     }
@@ -702,6 +811,7 @@ mod tests {
             name: "box".into(),
             it: Named { name: "box".into(), kind: "box".into(), whole: solid.clone(), solid: solid.clone(), timed: false, blends: false },
             all: vec!["box".into()],
+            heap: false,
         };
         let view = Picture::new(&scene, 1.5);
         assert_eq!(view.sights(&[listed]).len(), 1);

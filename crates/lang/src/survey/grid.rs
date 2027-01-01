@@ -14,19 +14,16 @@ pub(crate) struct Grid {
     place: Xf,
     inv: Xf,
     half: f32,
-    /// Where they go, row by row from the top left, in bundles of eight.
-    ways: Vec<V3x8>,
+    step: f32,
 }
 
 impl Grid {
     pub fn new(cam: &Camera, columns: usize, aspect: f32) -> Grid {
         let (w, h) = (columns, (columns as f32 / aspect) as usize);
-        let k = cam.half_width() * 2.0 / w as f32;
-        let m = &cam.xf[0];
-        let through = |x: f32, y: f32| (m.x * ((x - w as f32 * 0.5) * k) + m.y * ((h as f32 * 0.5 - y) * k) - m.z).norm();
-        let way = |k: usize| through((k % w) as f32 + 0.5, (k / w) as f32 + 0.5);
-        let ways = (0..(w * h).div_ceil(LANES)).map(|b| V3x8::from_lanes(|l| way(b * LANES + l))).collect();
-        Grid { w, h, eye: m.o, place: *m, inv: m.inverse(), half: cam.half_width(), ways }
+        let half = cam.half_width();
+        let step = half * 2.0 / w as f32;
+        let m = cam.xf[0];
+        Grid { w, h, eye: m.o, place: m, inv: m.inverse(), half, step }
     }
 
     /// For every ray whether it meets a thing.
@@ -48,16 +45,19 @@ impl Grid {
 
     /// Where ray `k` goes.
     pub fn way(&self, k: usize) -> V3 {
-        self.ways[k / LANES].lane(k % LANES)
+        let (x, y) = ((k % self.w) as f32 + 0.5, (k / self.w) as f32 + 0.5);
+        let m = &self.place;
+        (m.x * ((x - self.w as f32 * 0.5) * self.step) + m.y * ((self.h as f32 * 0.5 - y) * self.step) - m.z).norm()
     }
 
     pub fn bundles(&self) -> usize {
-        self.ways.len()
+        (self.w * self.h).div_ceil(LANES)
     }
 
     /// Bundle `b`: ray `b * LANES` and those after it.
     pub fn bundle(&self, b: usize) -> Rays {
-        let all = Rays { o: V3x8::splat(self.eye), d: self.ways[b], tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) };
+        let d = V3x8::from_lanes(|l| self.way(b * LANES + l));
+        let all = Rays { o: V3x8::splat(self.eye), d, tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) };
         all.only(Mx8::first((self.w * self.h - b * LANES).min(LANES)))
     }
 

@@ -3,7 +3,7 @@
 use crate::ast::*;
 use crate::build::{is_taken, spoken, Builder, Cache, Library, Names, OWN, STAGE};
 use crate::error::Error;
-use crate::eval::{Clock, COLORS};
+use crate::eval::{Clock, Env as EvalEnv, COLORS};
 use crate::events::{Event, Story};
 use crate::bodies::BODIES;
 use crate::forms::FORMS;
@@ -12,25 +12,26 @@ use crate::idiom;
 use crate::idle::{hollow, idle};
 use crate::lexicon::{self, may_be_off, Entry, File, Kind};
 use crate::limits;
-use crate::listed::{self, gathered, Listed};
+use crate::listed::{self, gathered, gathered_shown, Listed};
 use crate::look::is_look;
 use crate::names::Named;
 use crate::outlines;
 use crate::parse::parse;
 use crate::prims::PRIMS;
 use crate::scenery::{self, Surroundings, Vantage};
-use crate::sims::{Act, Air, Physics, MOUTH};
+use crate::sims::{Act, Air, Busy, Physics, MOUTH};
 use crate::sound;
 use crate::stage::{side, Fit, Subject};
-use crate::survey::{self, Adrift, Clash, Ground, Lamp, Lighting, Missed, Picture, Sight};
+use crate::survey::{self, is_judged_named, Adrift, Clash, Ground, Lamp, Lighting, Missed, Own, Picture, Sight, SWARM};
 use crate::title;
 use crate::traces;
 use crate::view::{Rig, Site};
 use crate::vista::{stir, Conditions, Viewpoint, Wind, Wish};
 use crate::worked::WORKS;
 use em_base::{hash, v3, Aabb, V3};
+use em_field::Input;
 use em_geo::Shape;
-use em_scene::{Cue, Env, Flight, Item, Look, Scene, Stir, Title};
+use em_scene::{Cue, Env, Flight, Item, Look, Scene, Sky, Stir, Title};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -482,15 +483,29 @@ impl Film {
     /// solve the camera and build the place around it.
     pub fn stage(&self, shot: usize, mut cache: Cache) -> Fallible<Stage<'_>> {
         cache.new_shot();
-        let physics = rehearse(self, shot, &mut cache)?;
-        self.set_up(shot, physics, cache)
+        let (physics, laid) = rehearse(self, shot, &mut cache)?;
+        self.set_up(shot, physics, cache, Some(laid))
     }
 
     /// The same once it is known what the physics do.
-    fn set_up(&self, shot: usize, physics: Physics, mut cache: Cache) -> Fallible<Stage<'_>> {
+    fn set_up(&self, shot: usize, physics: Physics, mut cache: Cache, laid: Option<Laid>) -> Fallible<Stage<'_>> {
         let Shot { start, dur, .. } = self.shots[shot];
-        let (mut b, mut m) = lay_out(self, shot, &mut cache, start);
-        let script = m.names.clone();
+        let (mut b, mut m) = match laid {
+            Some(laid) => {
+                let mut b = Builder::new(&self.lib, &mut cache);
+                b.env = laid.env;
+                b.standing = laid.standing;
+                b.things = laid.things;
+                b.rounds = laid.rounds;
+                b.refused = laid.refused;
+                b.busy = laid.busy;
+                b.flies = laid.flies;
+                (b, laid.moment)
+            }
+            None => lay_out(self, shot, &mut cache, start),
+        };
+        let has_sims = !m.all.sims.is_empty();
+        let script = if has_sims { m.names.clone() } else { Names::new() };
         physics.perform(start, None, &mut m.all, &mut m.names);
         let mut things = m.things();
         let place = m.setting();
@@ -545,9 +560,10 @@ impl Film {
         let heard = m.all.sounds.iter().chain(place.iter().flat_map(|p| &p.near.sounds));
         let written = heard.map(|c| rig.hear(c)).collect();
         let titled = !m.titles.is_empty();
-        let (acts, shared) = (OnceCell::new(), m.shared);
+        let acts = if has_sims { OnceCell::new() } else { OnceCell::from(vec![]) };
+        let shared = m.shared;
         let (first, silent) = (m.names, m.silent);
-        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, breeze, physics, acts, place, subject, fits, script, shared, first, titled })
+        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, breeze, physics, has_sims, acts, place, subject, fits, script, shared, first, titled })
     }
 }
 
@@ -592,11 +608,27 @@ impl Moment {
     }
 }
 
+/// Everything laid out at a shot's first instant, carried from `rehearse` to `set_up`
+/// so the first instant is not laid out twice.
+struct Laid {
+    moment: Moment,
+    env: EvalEnv,
+    standing: Vec<Aabb>,
+    things: usize,
+    rounds: usize,
+    refused: usize,
+    busy: Busy,
+    flies: bool,
+}
+
 /// Everything at one instant of a shot.
 struct Instant {
     scene: Scene,
     /// Whether the time counts for anything but how the picture is developed.
     timed: bool,
+    fades: bool,
+    has_vistas: bool,
+    wind: Wind,
     names: Names,
     rig: Rig,
 }
@@ -690,6 +722,7 @@ pub struct Stage<'a> {
     /// The wind, out of doors.
     breeze: Option<Wind>,
     physics: Physics,
+    has_sims: bool,
     /// What the simulations do, once somebody has asked for it.
     acts: OnceCell<Vec<Act>>,
     /// The set around the subject; none out of doors.
@@ -778,24 +811,34 @@ fn checked(b: &mut Builder) -> Fallible<()> {
     if e.is_empty() { Ok(()) } else { Err(e) }
 }
 
-/// Play out whatever moves by physics in a shot.
-fn rehearse(film: &Film, shot: usize, cache: &mut Cache) -> Fallible<Physics> {
+/// Play out whatever moves by physics in a shot, returning the laid-out first instant.
+fn rehearse(film: &Film, shot: usize, cache: &mut Cache) -> Fallible<(Physics, Laid)> {
     let Shot { start, dur, .. } = film.shots[shot];
     let mut bakes = std::mem::take(&mut cache.bakes);
     let coarse = cache.coarse;
-    let mut layout = |t: f32| -> Fallible<(Moment, bool, Wind)> {
-        let (mut b, m) = lay_out(film, shot, cache, t);
-        let wind = b.wind(&m.air).unwrap_or_default();
-        checked(&mut b)?;
-        let timed = b.env.timed || m.fades;
-        Ok((m, timed, wind))
+    let (mut b, first) = lay_out(film, shot, cache, start);
+    let wind = b.wind(&first.air).unwrap_or_default();
+    checked(&mut b)?;
+    let timed = b.env.timed || first.fades;
+    let laid = Laid {
+        moment: first,
+        env: std::mem::take(&mut b.env),
+        standing: std::mem::take(&mut b.standing),
+        things: b.things,
+        rounds: b.rounds,
+        refused: b.refused,
+        busy: std::mem::take(&mut b.busy),
+        flies: b.flies,
     };
-    let (first, timed, wind) = layout(start)?;
-    let air = Air { wind, indoors: first.setting().is_some() };
-    let physics = Physics::new(&first.all, timed, start + dur, air, &mut bakes, |t| Ok(layout(t)?.0.all));
+    let air = Air { wind, indoors: laid.moment.setting().is_some() };
+    let physics = Physics::new(&laid.moment.all, timed, start + dur, air, &mut bakes, |t| {
+        let (mut b, m) = lay_out(film, shot, cache, t);
+        checked(&mut b)?;
+        Ok(m.all)
+    });
     cache.bakes = bakes;
     // A sketch shows neither steam nor smoke, and they take long to work out.
-    physics.map(|p| if coarse { p.clear() } else { p })
+    physics.map(|p| (if coarse { p.clear() } else { p }, laid))
 }
 
 /// Let `items` move to where they are in `later`, the end of the exposure.
@@ -822,11 +865,14 @@ impl Stage<'_> {
     fn instant(&mut self, t: f32, exposure: Option<f32>) -> Fallible<Instant> {
         let start = self.film.shots[self.shot].start;
         let (mut b, mut m) = lay_out(self.film, self.shot, &mut self.cache, start + t);
+        let (fades, has_vistas) = (m.fades, !m.all.vistas.is_empty());
         self.physics.perform(start + t, exposure, &mut m.all, &mut m.names);
         let flies = self.film.shots[self.shot].flies();
-        let grown = b.wind(&m.air).and_then(|wind| {
-            let wind = if flies { Wind { speed: Some(0.0), ..wind } } else { wind };
-            b.grow(&mut m.all, &Conditions { view: &self.viewpoint, wind, exposure, names: &m.names })
+        let mut wind = Wind::default();
+        let grown = b.wind(&m.air).and_then(|w| {
+            wind = w;
+            let w = if flies { Wind { speed: Some(0.0), ..w } } else { w };
+            b.grow(&mut m.all, &Conditions { view: &self.viewpoint, wind: w, exposure, names: &m.names })
         });
         grown.unwrap_or_else(|e| b.errors.push(e));
         let rig = rehung(&mut b, &self.rig, &self.camera, &self.first).map_err(|e| vec![e])?;
@@ -865,7 +911,7 @@ impl Stage<'_> {
                 _ => 0.0,
             };
         }
-        Ok(Instant { scene: m.all.into_scene(scene), timed, names: m.names, rig })
+        Ok(Instant { scene: m.all.into_scene(scene), timed, fades, has_vistas, wind, names: m.names, rig })
     }
 
     /// What is heard, in shot time: what the film asks for, and what follows
@@ -934,7 +980,23 @@ impl Stage<'_> {
     /// What the camera sees at the start and at the end of the shot, what
     /// lights it and what happens in it.
     pub fn survey(&mut self) -> Fallible<Survey> {
-        let stills = self.stills()?;
+        let first_inst = self.instant(0.0, None)?;
+        let static_shot = !first_inst.timed
+            && !first_inst.fades
+            && !self.has_sims
+            && !first_inst.has_vistas
+            && self.camera.is_none()
+            && self.place.as_ref().is_none_or(|p| p.shades.is_empty())
+            && first_inst.scene.haze.is_none()
+            && first_inst.scene.volumes.is_empty()
+            && !first_inst.scene.items.iter().any(|i| i.materials.iter().any(|m| m.program.reads(Input::Time)));
+        if static_shot {
+            return Ok(self.survey_static(first_inst));
+        }
+        let first = self.still_from(0.0, first_inst);
+        let middle = (self.film.frames(self.shot) / 2) as f32 / self.film.fps;
+        let end = self.still(self.film.shots[self.shot].dur)?;
+        let stills = [first, self.still(middle)?, end];
         let [first, others @ ..] = &stills;
         let view = Picture::new(&first.scene, self.aspect());
         let all = gathered(&first.things);
@@ -945,37 +1007,53 @@ impl Stage<'_> {
             a.items.len() == b.items.len()
                 && a.items.iter().zip(&b.items).all(|(x, y)| Arc::ptr_eq(&x.shape, &y.shape) && x.xf[0] == y.xf[0])
         };
-        let [halfway, later] = [(&others[0], false), (&others[1], true)].map(|(s, is_end)| match s.shows_what(first) {
-            true => sights.clone(),
-            false => {
-                let pic = if same_items(&first.scene, &s.scene) {
-                    Picture::sharing(&s.scene, self.aspect(), view.shared_world())
+        let later = if others[1].shows_what(first) {
+            sights.clone()
+        } else {
+            let pic = if same_items(&first.scene, &others[1].scene) {
+                Picture::sharing(&others[1].scene, self.aspect(), view.shared_world())
+            } else {
+                Picture::new(&others[1].scene, self.aspect())
+            };
+            pic.sights_with(&gathered(&others[1].things), |l| dropped.contains(l.name.as_str()))
+        };
+        // Halfway is only asked whether anything missed at the ends shows in the middle.
+        let shown_at_ends = |name: &str| sights.iter().chain(&later).any(|s| s.name == name && s.shows());
+        let halfway = if others[0].shows_what(first) {
+            vec![]
+        } else {
+            let mid_all = gathered(&others[0].things);
+            let missing: Vec<&Listed> = mid_all.iter().filter(|l| !shown_at_ends(&l.name)).collect();
+            if missing.is_empty() {
+                vec![]
+            } else {
+                let pic = if same_items(&first.scene, &others[0].scene) {
+                    Picture::sharing(&others[0].scene, self.aspect(), view.shared_world())
                 } else {
-                    Picture::new(&s.scene, self.aspect())
+                    Picture::new(&others[0].scene, self.aspect())
                 };
-                pic.sights_with(&gathered(&s.things), |l| is_end && dropped.contains(l.name.as_str()))
+                pic.sights_of(missing)
             }
-        });
+        };
         let seen: Vec<&Sight> = sights.iter().chain(&halfway).chain(&later).collect();
         let own = self.own();
         let missed = survey::missed(&all, &seen, &own, &view);
         let events = self.told(&stills, &own);
 
-        let (first, camera) = (&stills[0].names, &stills[0].scene.camera);
+        let (first_names, camera) = (&stills[0].names, &stills[0].scene.camera);
         let set_up = self.fits.iter().map(|f| Lamp { name: f.fixture.name.clone(), from: Some(side(f.from)) });
-        let lamps = set_up.chain(survey::shining(first).map(|name| Lamp { name, from: None })).collect();
-        let about = survey::points(first, &self.rig.speaks_of(first));
-        let things = first.values().any(|n| !n.solid.group.pieces.is_empty() && n.solid.group.vistas.is_empty());
+        let lamps = set_up.chain(survey::shining(first_names).into_iter().map(|name| Lamp { name, from: None })).collect();
+        let things = first_names.values().any(|n| !n.solid.group.pieces.is_empty() && n.solid.group.vistas.is_empty());
         let adrift = self.adrift(&stills[0], &seen);
 
         Ok(Survey {
             things,
-            lighting: survey::lighting(&view, self.place.as_ref(), &about, lamps),
+            lighting: survey::lighting(&view, self.place.as_ref(), || survey::points(first_names, &self.rig.speaks_of(first_names)), lamps),
             steady: stills[1..].iter().all(|s| s.scene.is_lit_as(&stills[0].scene)),
-            collisions: survey::collisions(first),
+            collisions: survey::collisions(first_names),
             adrift,
-            touching: outlines::touching(first, camera, self.aspect()),
-            buried_in: survey::buries(first, camera.xf[0].o),
+            touching: outlines::touching(first_names, camera, self.aspect()),
+            buried_in: survey::buries(first_names, camera.xf[0].o),
             cramped: self.rig.cramped(),
             aimed: self.rig.aimed(),
             sights,
@@ -986,21 +1064,110 @@ impl Stage<'_> {
         })
     }
 
+    /// Survey of a shot in which geometry, lights and materials do not change over time:
+    /// laid out once and viewed from the three camera poses without copying the scene.
+    fn survey_static(&self, mut inst: Instant) -> Survey {
+        let Shot { start, dur, .. } = self.film.shots[self.shot];
+        let middle = (self.film.frames(self.shot) / 2) as f32 / self.film.fps;
+        let cam0 = inst.rig.camera(0.0, &inst.rig, 0.0, [V3::ZERO; 2]);
+        let cam_mid = inst.rig.camera(middle, &inst.rig, middle, [V3::ZERO; 2]);
+        let cam_end = inst.rig.camera(dur, &inst.rig, dur, [V3::ZERO; 2]);
+        inst.scene.camera = cam0.clone();
+        let env_at = |t: f32| match &inst.scene.env {
+            Env::Sky(s) if self.place.is_none() => Env::Sky(Sky { drift: inst.wind.aloft() * (1e-3 * (start + t)), ..s.clone() }),
+            env => env.clone(),
+        };
+        let steady = env_at(middle).same(&inst.scene.env) && env_at(dur).same(&inst.scene.env);
+        let own = self.own();
+        let all = gathered_shown(&inst.names, !matches!(own, Own::All));
+        let view = Picture::new(&inst.scene, self.aspect());
+        let sights = view.sights(&all);
+        let later = if cam_end == cam0 && steady {
+            sights.clone()
+        } else {
+            Picture::from_camera(&inst.scene, cam_end, self.aspect(), view.shared_world()).sights_with(&all, |_| false)
+        };
+        let shown_at_ends = |name: &str| sights.iter().chain(&later).any(|s| s.name == name && s.shows());
+        let missing: Vec<&Listed> = all.iter().filter(|l| !shown_at_ends(&l.name)).collect();
+        let halfway = if missing.is_empty() || (cam_mid == cam0 && steady) {
+            vec![]
+        } else {
+            Picture::from_camera(&inst.scene, cam_mid, self.aspect(), view.shared_world()).sights_of(missing)
+        };
+        let seen: Vec<&Sight> = sights.iter().chain(&halfway).chain(&later).collect();
+        let missed = survey::missed(&all, &seen, &own, &view);
+        let set_up = self.fits.iter().map(|f| Lamp { name: f.fixture.name.clone(), from: Some(side(f.from)) });
+        let lamps = set_up.chain(survey::shining(&inst.names).into_iter().map(|name| Lamp { name, from: None })).collect();
+        let things = inst.names.values().any(|n| !n.solid.group.pieces.is_empty() && n.solid.group.vistas.is_empty());
+        let adrift = self.adrift_names(&inst.names, &seen);
+        let lighting = survey::lighting(&view, self.place.as_ref(), || survey::points(&inst.names, &self.rig.speaks_of(&inst.names)), lamps);
+        let collisions = survey::collisions(&inst.names);
+        let touching = outlines::touching(&inst.names, &cam0, self.aspect());
+        let buried_in = survey::buries(&inst.names, cam0.xf[0].o);
+        drop(view);
+        Survey {
+            things,
+            lighting,
+            steady,
+            collisions,
+            adrift,
+            touching,
+            buried_in,
+            cramped: self.rig.cramped(),
+            aimed: self.rig.aimed(),
+            sights,
+            later,
+            missed,
+            events: vec![],
+            scene: inst.scene,
+        }
+    }
+
+    /// What of all that is `seen` does not stand anywhere, when nothing falls.
+    fn adrift_names(&self, names: &Names, seen: &[&Sight]) -> Vec<Adrift> {
+        let mut many: HashMap<&str, usize> = HashMap::new();
+        for n in names.values() {
+            if listed::shows_named(n) {
+                *many.entry(&n.name).or_default() += 1;
+            }
+        }
+        let lies = |n: &Named| self.film.lib.mats.contains_key(&*n.kind) && !self.film.lib.defs.contains_key(&*n.kind);
+        if !names.values().any(|n| is_judged_named(n) && many.get(&*n.name).copied().unwrap_or(0) <= SWARM && !lies(n)) {
+            return vec![];
+        }
+        let things = listed::shown(names);
+        self.adrift_things(&things, names, seen)
+    }
+
     /// What of all that is `seen` does not stand anywhere. What falls is on its
     /// way.
     fn adrift(&self, now: &Still, seen: &[&Sight]) -> Vec<Adrift> {
+        self.adrift_things(&now.things, &now.names, seen)
+    }
+
+    fn adrift_things(&self, things: &[Listed], names: &Names, seen: &[&Sight]) -> Vec<Adrift> {
+        let mut many: HashMap<&str, usize> = HashMap::new();
+        things.iter().for_each(|l| *many.entry(&l.it.name).or_default() += 1);
         let asked = |kind: &str| self.film.lib.defs.get(kind).is_none_or(|d| d.span.file == OWN);
-        let shows = |l: &Listed| seen.iter().any(|s| s.shows() && (s.name == l.name || s.name.starts_with(&format!("{} x", l.it.name))));
+        let shows = |l: &Listed| {
+            seen.iter().any(|s| {
+                s.shows() && (s.name == l.name || s.name.strip_prefix(&*l.it.name).is_some_and(|rest| rest.starts_with(" x")))
+            })
+        };
         let falls = |l: &Listed| self.acts().iter().any(|a| a.thing.name == l.name);
         // What is draped or poured lies as it fell.
         let lies = |l: &Listed| self.film.lib.mats.contains_key(&*l.it.kind) && !self.film.lib.defs.contains_key(&*l.it.kind);
-        let kept: HashSet<&str> = now.things.iter().filter(|l| shows(l) && !falls(l) && !lies(l)).map(|l| l.name.as_str()).collect();
+        let kept: HashSet<&str> = things
+            .iter()
+            .filter(|l| is_judged_named(&l.it) && many[&*l.it.name] <= SWARM && shows(l) && !falls(l) && !lies(l))
+            .map(|l| l.name.as_str())
+            .collect();
         if kept.is_empty() {
             return vec![];
         }
         let place = self.place.as_ref();
         // Only pieces of the place that lie under or beside the things can hold them.
-        let zone = now.things.iter().filter(|l| kept.contains(l.name.as_str())).fold(Aabb::EMPTY, |a, l| a.union(&l.it.solid.bounds));
+        let zone = things.iter().filter(|l| kept.contains(l.name.as_str())).fold(Aabb::EMPTY, |a, l| a.union(&l.it.solid.bounds));
         let pad = 0.02 * zone.size().max_comp() + 0.05;
         let floor = place.map(|p| {
             let mut pieces = vec![];
@@ -1024,9 +1191,9 @@ impl Stage<'_> {
         });
         let stand = place.map(|p| Ground { name: "the table", solid: &p.stand, soft: false });
         let floor = floor.as_deref().map(|solid| Ground { name: "the floor", solid, soft: false });
-        let land = now.names.values().filter(|n| !n.solid.group.vistas.is_empty()).map(|n| Ground { name: &n.name, solid: &n.solid, soft: true });
+        let land = names.values().filter(|n| !n.solid.group.vistas.is_empty()).map(|n| Ground { name: &n.name, solid: &n.solid, soft: true });
         let grounds: Vec<Ground> = stand.into_iter().chain(floor).filter(|g| !g.solid.group.is_empty()).chain(land).collect();
-        let mut all = survey::adrift(&now.things, &grounds, asked);
+        let mut all = survey::adrift(things, &grounds, asked);
         all.retain(|a| kept.contains(a.name.as_str()));
         all
     }
@@ -1071,7 +1238,12 @@ impl Stage<'_> {
     }
 
     fn still(&mut self, t: f32) -> Fallible<Still> {
-        let Instant { mut scene, names, rig, .. } = self.instant(t, None)?;
+        let inst = self.instant(t, None)?;
+        Ok(self.still_from(t, inst))
+    }
+
+    fn still_from(&self, t: f32, inst: Instant) -> Still {
+        let Instant { mut scene, names, rig, .. } = inst;
         scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
         let now = self.film.shots[self.shot].start + t;
         let there = |l: Listed| match self.acts().iter().find(|a| a.falls() && a.thing.name == l.name) {
@@ -1085,7 +1257,7 @@ impl Stage<'_> {
             None => l.shows().then_some(l),
         };
         let things = listed::numbered(&names).into_iter().filter_map(there).collect();
-        Ok(Still { scene, names, things })
+        Still { scene, names, things }
     }
 
     /// What the simulations do. They are played out to the end for that, so it
@@ -1097,15 +1269,17 @@ impl Stage<'_> {
 
     /// The names of what the shot itself makes or its camera speaks of. The
     /// only shot of a film speaks of everything there is.
-    fn own(&self) -> HashSet<String> {
-        let alone = self.film.shots.iter().filter(|s| !s.card).count() < 2;
-        let shared = if alone { 0 } else { self.shared };
+    fn own(&self) -> Own {
+        if self.film.shots.iter().filter(|s| !s.card).count() < 2 {
+            return Own::All;
+        }
+        let shared = self.shared;
         let spoken = self.rig.speaks_of(&self.first);
         let is_own = |(i, l): &(usize, Listed)| *i >= shared || spoken.iter().any(|n| Rc::ptr_eq(&n.solid, &l.it.solid));
-        listed::numbered(&self.first).into_iter().enumerate().filter(is_own).map(|(_, l)| l.name).collect()
+        Own::Some(listed::numbered(&self.first).into_iter().enumerate().filter(is_own).map(|(_, l)| l.name).collect())
     }
 
-    fn told(&self, stills: &[Still; 3], own: &HashSet<String>) -> Vec<Event> {
+    fn told(&self, stills: &[Still; 3], own: &Own) -> Vec<Event> {
         let Shot { start, dur, .. } = self.film.shots[self.shot];
         Story { acts: self.acts(), things: stills.each_ref().map(|s| &s.things[..]), own, start, dur }.events()
     }
@@ -1292,6 +1466,19 @@ mod tests {
 
     /// Indoors it is set for the lamps, also where all of a room is real and the
     /// sky in its window is not part of a picture.
+    #[test]
+    fn fast_for_loop_matches_general_placement() {
+        let a = Film::compile("void\nfor i 12\n  box .5,.4,.5 at i%4*1.2,floor(i/8),floor(i/4)%2*1.2\nshot 1s").unwrap();
+        let b = Film::compile("void\nfor i 12\n  box .5,.4,.5 tilt 0 at i%4*1.2,floor(i/8),floor(i/4)%2*1.2\nshot 1s").unwrap();
+        let [sa, sb] = [&a, &b].map(|f| f.stage(0, Cache::default()).unwrap().scene(0).unwrap());
+        assert_eq!(sa.items.len(), 12);
+        assert_eq!(sa.items.len(), sb.items.len());
+        for (x, y) in sa.items.iter().zip(&sb.items) {
+            assert_eq!((x.id, x.xf[0]), (y.id, y.xf[0]));
+        }
+        assert_eq!(sa.camera, sb.camera);
+    }
+
     #[test]
     fn a_room_is_not_the_outdoors_however_much_of_it_is_real() {
         for stop in ["1.4", "16"] {
