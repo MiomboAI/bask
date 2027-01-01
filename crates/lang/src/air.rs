@@ -2,7 +2,7 @@
 //! up to.
 
 use crate::args::{is_odd, Cursor};
-use crate::ast::{Cmd, Expr, Span, Unit};
+use crate::ast::{BinOp, Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, Result};
 use crate::meant::unknown;
@@ -74,6 +74,28 @@ pub(crate) fn words(head: &str) -> Vec<&'static str> {
         "haze" => FOG.iter().map(|f| f.0).chain(["low", "high"]).collect(),
         "wind" => WINDS.iter().map(|w| w.0).chain(FROM.iter().map(|f| f.0)).collect(),
         _ => HEIGHTS.iter().map(|h| h.0).chain(["dawn", "up", "around"]).chain(FROM.iter().map(|f| f.0)).collect(),
+    }
+}
+
+/// The way and the time of a speed as it is written elsewhere: `5m/s`, `20km/h`, or only the `m/s` behind a number.
+fn over(e: &Expr) -> Option<(&Expr, f32)> {
+    let Expr::Bin(BinOp::Div, way, time) = e else { return None };
+    match &**time {
+        Expr::Name(t) if t == "s" => Some((way, 1.0)),
+        Expr::Name(t) if t == "h" => Some((way, 3600.0)),
+        _ => None,
+    }
+}
+
+fn is_speed(e: &Expr) -> bool {
+    over(e).is_some_and(|(way, _)| speed(e).is_some() || matches!(way, Expr::Name(w) if w == "m"))
+}
+
+/// In m/s, if there is a number in it.
+fn speed(e: &Expr) -> Option<f32> {
+    match over(e)? {
+        (Expr::Num(v, Unit::Length), seconds) => Some(v / 100.0 / seconds),
+        _ => None,
     }
 }
 
@@ -203,6 +225,11 @@ impl Builder<'_> {
                         Some(k) => wind.speed = Some(k.1),
                         None => return err(a.span, format!("wind takes a speed in m/s or one of {}, and the side it comes from", WINDS.iter().map(|k| k.0).collect::<Vec<_>>().join(" "))),
                     },
+                    e if is_speed(e) => {
+                        let Some(v) = speed(e) else { continue };
+                        sizes::check("wind", &[v], SPEED, None, a.span, false)?;
+                        wind.speed = Some(v);
+                    }
                     e if is_odd(e, Unit::None) => return err(a.span, format!("wind takes a speed in m/s, a number alone: wind 3, not {e}")),
                     e => match self.env.value(e, a.span)?.num() {
                         Some(v) => {
@@ -218,5 +245,22 @@ impl Builder<'_> {
             }
         }
         Ok(wind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_speed_is_read_as_it_is_usually_written() {
+        let name = |n: &str| Box::new(Expr::Name(n.into()));
+        let long = |cm: f32| Box::new(Expr::Num(cm, Unit::Length));
+        let of = |way, time| speed(&Expr::Bin(BinOp::Div, way, time));
+        assert_eq!(of(long(500.0), name("s")), Some(5.0));
+        assert!((of(long(36e5), name("h")).unwrap() - 10.0).abs() < 1e-4);
+        assert_eq!(of(name("m"), name("s")), None, "the unit behind a number says nothing new");
+        assert!(is_speed(&Expr::Bin(BinOp::Div, name("m"), name("s"))) && !is_speed(&Expr::Bin(BinOp::Div, name("x"), name("s"))));
+        assert!(!is_speed(&Expr::Num(5.0, Unit::None)));
     }
 }

@@ -987,12 +987,13 @@ mod tests {
             ("sun up 20cm", "up takes degrees, not 20cm"),
             ("haze 40s", "how far one can see: haze 80m, not 40s"),
             ("wind 3cm left", "wind 3, not 3cm"),
+            ("wind 200m/s", "wind is 200: it is in m/s, and a storm has 25"),
             ("light 85mm left", "light takes stops (-1) or a temperature (3200K), not"),
         ] {
             let told = faults(line);
             assert!(told.len() == 1 && told[0].contains(answer), "{line}: {told:?}");
         }
-        for fine in ["ball 30mm", "box 3cm,2,20mm", "sun 30deg left", "sun 17:30", "sun up 20 around -30deg", "haze 2km", "wind 3 left", "light 3200K left", "light -1 left"] {
+        for fine in ["ball 30mm", "box 3cm,2,20mm", "sun 30deg left", "sun 17:30", "sun up 20 around -30deg", "haze 2km", "wind 3 left", "wind 3m/s left", "wind left 3 m/s", "wind 20km/h", "light 3200K left", "light -1 left"] {
             assert!(faults(fine).is_empty(), "{fine}: {:?}", faults(fine));
         }
     }
