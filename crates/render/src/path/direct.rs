@@ -4,11 +4,12 @@
 use super::late::{since, ALWAYS};
 use super::scatter::Packet;
 use super::shadow::ShadowRay;
-use super::{dim, Paths, Tracer, LANES, WORTH};
+use super::{dim, Errand, Paths, Tracer, LANES, WORTH};
+use crate::frame::Part;
 use crate::lights::{Lit, Looks};
 use crate::matter::Sight;
 use crate::media::offsets;
-use em_base::hash::combine;
+use em_base::hash::{combine, unit};
 use em_base::{Fx8, Ix8, Mx8, V3x8};
 use em_shade::Eval;
 use std::array::from_fn;
@@ -27,6 +28,7 @@ struct Choice {
     w: [Fx8; CAP],
     sum: Fx8,
     max_w: Fx8,
+    max_likely: Fx8,
     max_i: Ix8,
     looks: [Looks; CAP],
     /// What body and interface make of a radiance of one.
@@ -83,6 +85,7 @@ impl Choice {
             w: [Fx8::zero(); CAP],
             sum: Fx8::zero(),
             max_w: Fx8::zero(),
+            max_likely: Fx8::zero(),
             max_i: Ix8::splat(-1),
             looks: [Looks::none(); CAP],
             body: dark,
@@ -96,6 +99,7 @@ impl Choice {
         let counts = seen.select(((body.abs() + gloss) * found.radiance).luma() * found.likely, Fx8::zero());
         let more = counts.gt(self.max_w);
         self.max_w = more.select(counts, self.max_w);
+        self.max_likely = more.select(found.likely, self.max_likely);
         self.max_i = more.select_int(Ix8::splat(self.n as i32), self.max_i);
         self.w[self.n] = counts;
         self.sum += counts;
@@ -128,10 +132,12 @@ impl Choice {
 
     /// Keep two distinct looks without replacement (Horvitz-Thompson inclusion).
     /// Any candidate with more than half of the total weight is always taken
-    /// at unit weight, and the second ray picks from the rest; otherwise two
-    /// draws half a row apart never collide.
+    /// at unit weight, and the second ray picks from the rest; when the
+    /// dominant light is open and far stronger than the rest, the second ray is
+    /// skipped probabilistically with inverse-probability weighting. Otherwise
+    /// two draws half a row apart never collide.
     #[inline(always)]
-    fn pick_two(&self, chance: Fx8) -> (Kept, Kept, Mx8) {
+    fn pick_two(&self, chance: Fx8, second: Option<Fx8>) -> (Kept, Kept, Mx8) {
         let (sum, zero, tiny) = (self.sum, Fx8::zero(), Fx8::splat(1e-30));
         let heavy = (self.max_w * 2.0).gt(sum);
         let (mut one, mut two, mut has_two) = if !heavy.all() {
@@ -150,6 +156,14 @@ impl Choice {
             for i in 0..self.n {
                 rem += Ix8::splat(i as i32).eq(self.max_i).select(zero, self.w[i]);
             }
+            let (keep_two, inv_q2) = match second {
+                Some(u2) => {
+                    let dom = self.max_w * self.max_likely.sq();
+                    let q2 = (rem * 3.0 / dom.max(tiny)).clamp(0.25, 1.0);
+                    (rem.gt(zero) & u2.lt(q2), q2.recip())
+                }
+                None => (rem.gt(zero), Fx8::one()),
+            };
             let at = chance * rem;
             let mut heavy_one = Kept::none();
             let mut heavy_two = Kept::none();
@@ -159,16 +173,16 @@ impl Choice {
                 heavy_one.select_in(is_max, &self.looks[i], self.body[i], self.gloss[i], self.max_i);
                 let wi = is_max.select(zero, self.w[i]);
                 let take = from.le(at) & wi.gt(zero);
-                let per = rem / wi.max(tiny);
+                let per = rem * inv_q2 / wi.max(tiny);
                 heavy_two.select_in(take, &self.looks[i], self.body[i] * per, self.gloss[i] * per, Ix8::splat(i as i32));
                 from += wi;
             }
             if heavy.all() {
-                return (heavy_one, heavy_two, rem.gt(zero));
+                return (heavy_one, heavy_two, keep_two);
             }
             one = Kept::select(heavy, &heavy_one, &one);
             two = Kept::select(heavy, &heavy_two, &two);
-            has_two = (heavy & rem.gt(zero)) | (!heavy & has_two);
+            has_two = (heavy & keep_two) | (!heavy & has_two);
         }
         (one, two, has_two)
     }
@@ -277,9 +291,18 @@ impl Tracer<'_> {
         if !lanes.any() {
             return;
         }
+        // Precomputed place caches already average many paths per cell, so one
+        // shadow ray per first vertex suffices there.
+        let two = two && !matches!(self.errand, Errand::Place(_));
         let first = if two { lanes & k.first } else { Mx8::splat(false) };
         let one = if first.any() {
-            let (first_one, other, has_two) = choice.pick_two(chance);
+            let second = (!self.set.exact && !self.r.outlook.is_empty()).then(|| {
+                Fx8::from_array(from_fn(|l| {
+                    let i = k.idx[l] as usize;
+                    unit(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x85eb_ca6b), 0x31c3 + k.wave))
+                }))
+            });
+            let (first_one, other, has_two) = choice.pick_two(chance, second);
             self.ask(p, k, first & has_two, &lit, &other);
             if (lanes & !first).any() { Kept::select(first, &first_one, &choice.pick(chance)) } else { first_one }
         } else {
@@ -297,10 +320,12 @@ impl Tracer<'_> {
         // A look may correct what is known, but not turn it around: one that
         // finds what is hardly ever looked for would weigh far too much.
         let most = V3x8::select(k.settled & !looks.at_lamp(), k.known, V3x8::gray(Fx8::splat(f32::INFINITY)));
-        let (body, gloss) = ((kept.body * light).max(-most).min(most).to_lanes(), (kept.gloss * light).to_lanes());
+        let (body_v, gloss_v) = ((kept.body * light).max(-most).min(most), kept.gloss * light);
+        let cand = (body_v.abs() + gloss_v).luma().to_array();
+        let (mut body, mut gloss) = (body_v.to_lanes(), gloss_v.to_lanes());
         let step = k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
         let o = k.at + step;
-        let (o, step, d, dist) = (o.to_lanes(), step.to_lanes(), looks.d.to_lanes(), looks.dist.to_array());
+        let (o, step, d, dist, likely) = (o.to_lanes(), step.to_lanes(), looks.d.to_lanes(), looks.dist.to_array(), looks.likely.to_array());
         // What is asked for in a mirror may be a spark in it.
         let mut shift = [None; LANES];
         if let Some(cone) = &k.cone {
@@ -310,8 +335,35 @@ impl Tracer<'_> {
                 (cone.lanes & lanes).each().filter(|l| sparks(*l)).for_each(|l| shift[l] = Some(all[l]));
             }
         }
+        let rr_allowed = !self.set.exact && p.log.is_none();
         for l in lanes.each() {
+            if cand[l] <= 0.0 {
+                continue;
+            }
             let i = k.idx[l] as usize;
+            // On later bounces, skip shadow rays whose unoccluded contribution is
+            // small relative to light the path has already collected (including
+            // `Bounced` light on settled hits) using unbiased roulette.
+            if rr_allowed && !k.first.has(l) && shift[l].is_none() {
+                let known = (p.light[Part::Body as usize][i] + p.light[Part::Gloss as usize][i] + p.light[Part::Air as usize][i]).luma();
+                if known > 0.0 {
+                    let (thresh, q_min) = if k.settled.has(l) {
+                        if looks.at_lamp().has(l) { (0.25, 0.125) } else { (0.25, 0.05) }
+                    } else {
+                        (0.20, 0.15)
+                    };
+                    let q = (cand[l] * likely[l].clamp(0.01, 1.0).sqrt() / (thresh * known)).clamp(q_min, 1.0);
+                    if q < 1.0 {
+                        let u = unit(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x517c_c1b7), 0x6b2f + k.wave));
+                        if u >= q {
+                            continue;
+                        }
+                        let inv = q.recip();
+                        body[l] = body[l] * inv;
+                        gloss[l] = gloss[l] * inv;
+                    }
+                }
+            }
             let goal = looks.goal(l);
             // Aim finite shadow rays from the offset origin to the actual target
             // so `step` cannot push the endpoint past a nearby emitting face.
@@ -381,7 +433,7 @@ mod tests {
             let (mut sum, mut first_hits, mut second_hits) = (V3::ZERO, 0usize, 0usize);
             for k in 0..N {
                 let u = Fx8::splat((k as f32 + 0.5) / N as f32);
-                let (one, two, has_two) = choice.pick_two(u);
+                let (one, two, has_two) = choice.pick_two(u, None);
                 assert!(!has_two.has(0) || one.which.to_array()[0] != two.which.to_array()[0]);
                 if one.which.to_array()[0] == 0 {
                     first_hits += 1;
@@ -420,5 +472,37 @@ mod tests {
                 assert_ne!(opposite.1, up);
             }
         }
+    }
+
+    /// Probabilistic skipping of the second ray in `pick_two` preserves the
+    /// exact expectation while reducing second-ray count when one light dominates.
+    #[test]
+    fn pick_two_probabilistic_second_ray_is_unbiased() {
+        let weights = [40.0f32, 0.2, 0.2, 0.2, 0.2];
+        let mut choice = Choice::new();
+        for (i, w) in weights.iter().enumerate() {
+            let mut looks = Looks::none();
+            looks.radiance = V3x8::splat(V3::ONE);
+            looks.likely = Fx8::one();
+            looks.lamp = Ix8::splat(i as i32);
+            let body = V3x8::splat(V3::new(*w, *w * (i + 1) as f32, 0.0));
+            choice.offer(Mx8::splat(true), looks, body, V3x8::zero());
+        }
+        const N: usize = 16384;
+        let (mut sum, mut second_hits) = (V3::ZERO, 0usize);
+        for k in 0..N {
+            let u = Fx8::splat(unit(combine(17, k as u32)));
+            let u2 = Fx8::splat(unit(combine(53, k as u32)));
+            let (one, two, has_two) = choice.pick_two(u, Some(u2));
+            sum += one.body.lane(0);
+            if has_two.has(0) {
+                second_hits += 1;
+                sum += two.body.lane(0);
+            }
+        }
+        let got = sum / N as f32;
+        let want = V3::new(weights.iter().sum(), weights.iter().enumerate().map(|(i, w)| w * (i + 1) as f32).sum(), 0.0);
+        assert!((got - want).len() < 1e-2 * want.len(), "got {got:?}, want {want:?}");
+        assert!(second_hits < N / 3, "expected most second rays skipped, got {second_hits}/{N}");
     }
 }
