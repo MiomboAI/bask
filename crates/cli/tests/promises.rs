@@ -69,7 +69,7 @@ fn the_finished_program_is_small() {
         return;
     }
     let Some(size) = std::fs::read(finished).ok().and_then(|p| loaded(&p)) else { return };
-    assert!((1_000_000..12_600_000).contains(&size), "{size} bytes");
+    assert!((1_000_000..12_000_000).contains(&size), "{size} bytes");
 }
 
 /// A mug of coffee on a table, small and quick.

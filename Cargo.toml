@@ -32,10 +32,11 @@ lto = "fat"
 panic = "abort"
 debug = 1
 
-# No ray ever waits for these: built for size, they take 1.3 MB off the program.
+# No ray ever waits for these: built for size, they take 2.3 MB off the program.
 # Checking a scene takes about a tenth longer for it, a sketch a fiftieth.
 [profile.release.package]
 em-body = { opt-level = "s" }
+em-cli = { opt-level = "s" }
 em-files = { opt-level = "s" }
 em-lang = { opt-level = "s" }
 em-sound = { opt-level = "s" }
