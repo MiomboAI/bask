@@ -6,7 +6,7 @@ was rendered. Guessing would name ours in half of the pairs.
 
 | Test | Ours named |
 |---|---|
-| Swimming pools by DeepSeek V4 Pro, Qwen4 Max and Kimi K3.2 Flash, quick test, 1 January 2027 | 6 of 20 |
+| Swimming pools by DeepSeek V4 Pro, Qwen4 Max and Kimi K3.2 Flash, quick test, 1 January 2027 | 16 of 41 |
 | Lamps at night, out of focus, strict test, 31 December 2026 | 16 of 24 |
 | Snow, waterfalls, forest floors, meadows, quick tests, 1 January 2027 | nearly always |
 
@@ -36,7 +36,7 @@ yet.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | quick test: pools named in 6 of 20 pairs; strict test: lamps at night in 16 of 24. Guessing gives half. [More above](#how-real-is-it) |
+| Can a judge tell its pictures from photographs? | quick test: pools named in 16 of 41 pairs; strict test: lamps at night in 16 of 24. Guessing gives half. [More above](#how-real-is-it) |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief. Measured on 27 December, before the first release and the one-line install, and not since |
 | What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it lost three of eleven comparisons on 31 December and won four, with a version that is newer than the released one. A first picture in the light of the scene still takes us 1.3 times their processor time, and pictures up to 1.8 times their memory. A clean picture takes a quarter of their time. [The board](../evals/duel/BOARD.md) has all eleven |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |

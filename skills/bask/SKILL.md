@@ -1,28 +1,29 @@
 ---
 name: bask
-description: Make realistic pictures and short films with sound from a small text file, on the processor alone. Knows rooms, tables, food, drinks, glass, cloth, water, plants, weather, landscapes, physics and cameras. Use it when somebody wants a realistic render, a product shot, a scene or a short film made by code, without Blender and without an AI image or video model.
+description: Make realistic pictures and short films with sound from a small text file, on the processor alone: products, food, rooms, water, weather, landscapes. Use it when somebody wants a realistic render, product shot or short film made by code, without Blender or an AI video model.
 ---
 
-`em` renders films written in a small language of its own. There are no people, no animals but fireflies, and a car and a ship only to be seen from afar: if the film needs more, say so instead of building it from shapes. If `em` is missing:
+`em` renders films written in a small language of its own. Like filmed: water, weather, land from the air, things on a table, glass, lamps, lettering. Not, even when the check says `ok`: streets or cars from near, woods and meadows in even light, waterfalls. There are no people and no animals but fireflies. If the wish needs one of those, say so and offer the nearest that holds instead of building it from shapes. If `em` is missing:
 
 - Linux, macOS: `curl -fsSL https://raw.githubusercontent.com/MiomboAI/bask/main/install.sh | sh`
 - Windows: `irm https://raw.githubusercontent.com/MiomboAI/bask/main/install.ps1 | iex`
 
-Where there is no ready-built program, the same line builds it with Rust in a few minutes. If `em` is not found then, it is `~/.local/bin/em`. Films need ffmpeg; pictures do not.
+If `em` is not found then, it is `~/.local/bin/em`. Films need ffmpeg.
 
 1. `em card` is the language on one page. `em words` lists every thing, material, place and light, `em words mug oak` says what these take, `em example` lists finished films and `em example sunset` prints one.
 2. Write film.em, from the recipe below that comes nearest. Say little: what is left out gets a sensible default.
 3. `em check film.em` after every change says in words what each shot shows. Go on when the last line is `ok`.
-4. `em look film.em --quick --size 640` is a sketch of every shot, `--shot 2` of one; `--spp 2` for `--quick` is a picture with specks. Open look.png. The first is a draft, never the film. Change, check and look again until
+4. `em look film.em --quick --size 640` sketches every shot, `--shot 2` one; `--spp 2` for `--quick` is finer. Open look.png. **Show the first one at once to whoever asked**, as a draft. Change, check and look again until
    - what the shot is about is seen first, sharp and large,
    - nothing floats, sticks in something or is cut off by accident,
    - the light comes from a side, with little quite white or black.
 
-   A landscape can take 80 processor seconds and 4 GB. After eight looks go on and say what is still wrong.
+   A landscape can take 4 GB. After eight looks go on and say what is wrong.
 5. `em hear film.em` writes the sound alone and says what is heard when.
-6. `em render film.em --size 640 -o film.mp4` is a small film with sound: on 4 cores about a minute for each second: run it in the background. Without `--size` it is full HD, several seconds a frame on 8 cores. One picture: `em look film.em --shot 1 --size 1920`.
+6. `em render film.em --size 320 --draft -o first.mp4` moves and sounds within minutes: show that too and go on.
+7. `em render film.em --size 640 -o film.mp4` is the film: on 4 cores about a minute for each second, landscapes longer. Run it in the background and say how long. Without `--size` it is full HD, 4 to 20 times as long. One picture: `em look film.em --shot 1 --size 1920`.
 
-You are done when the check says `ok`, the last look left nothing to change and the render has told how many frames film.mp4 has.
+You are done when the last look left nothing to change and the render has told how many frames film.mp4 has.
 
 ## Recipes
 
@@ -52,16 +53,6 @@ shot 4s 60mm on mug up 20 push 8%
 shot 3s 85mm f2.8 on croissant close
 ```
 
-Something that falls:
-
-```
-kitchen
-table oak
-  bowl celadon
-    drop 24 blueberry over 2 from 25
-shot 4s 60mm on bowl up 30
-```
-
 A landscape:
 
 ```
@@ -69,8 +60,16 @@ ground grass lake
 tree birch 12m at -6m,-14m
 sun golden left
 haze 80m low
-sound birds
 shot 5s 28mm f8 from 0,150,0 to 0,150,-40 on 0,300,-30m
+```
+
+Land from the air:
+
+```
+ground snow mountains bare
+sun sunrise left
+sky clear
+shot 6s 28mm f8 from 0,900m,2km to 0,1km,1km on 0,700m,-4km
 ```
 
 A street through a wet pane:
@@ -82,16 +81,17 @@ sound rain
 shot 6s 50mm f2.8 from 0,138,46 to 3,138,45 on 0,139,0
 ```
 
-An evening with title and music:
+A greeting with music and a title:
 
 ```
 look kodak
-music piano calm tempo 72
+music piano warm
+def cake r=11 h=7 : cream
+  cyl r h
+  ring 7 radius r-3 candle pink r .35 h 6 at 0,h,0
 den
-  candle red
-  book turn 20 left candle
-title "ONE EVENING" low 1..4s
-shot 5s 35mm on candle wide pull
-shot 4s 85mm f2 on candle close
-  fade out 2s
+  plate r 15
+    cake
+title "HAPPY BIRTHDAY, MAYA!" low 1..5s
+shot 6s 50mm f2.8 on cake fill 50% shift 0,.1
 ```
