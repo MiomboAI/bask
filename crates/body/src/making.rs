@@ -226,7 +226,11 @@ fn hangs(form: &Form, grids: &[Grid; 3]) -> Option<Found> {
         }
     }?;
     let others = (0..6).map(|k| (k / 2, k % 2 == 1)).filter(|(a, over)| axis != Some(*a) || *over != (form.up[*a] < 0.0));
-    let instead = others.filter(|(a, over)| hang::hang(form, &grids[*a], *over, printed).is_none()).max_by_key(|(a, over)| foot(form, &grids[*a], *over));
+    let mut stands: Vec<(usize, bool)> = others.filter(|(a, over)| !hang::hangs(form, &grids[*a], *over, printed)).collect();
+    if stands.len() > 1 {
+        stands.sort_by_cached_key(|(a, over)| foot(form, &grids[*a], *over));
+    }
+    let instead = stands.pop();
     Some(Found { fault: Fault::Hangs { far: hang.far, bridge: hang.bridge, area: hang.area, instead }, craft: Craft::Printed, at: hang.at })
 }
 
@@ -402,6 +406,18 @@ mod tests {
         sound(Printed, &gate(1.2));
         let hang = one(Printed, &gate(3.0));
         assert!(hang.iter().all(|f| matches!(f, Fault::Hangs { far: Some(far), bridge: true, instead: Some((1, true)), .. } if (far - 3.0).abs() < 0.05)), "{hang:?}");
+    }
+
+    #[test]
+    fn thin_shelves_are_told_to_hold_up_what_is_on_them() {
+        // Only on the edges of its shelves does this stand: they go by between lines that are
+        // farther apart. All other sides have something that sticks out.
+        let mut rack: Vec<Mesh> = (0..6).map(|k| block(v3(2.5, 0.1, 4.0), v3(1.25, 1.3 * k as f32, 2.0))).collect();
+        rack.push(block(v3(0.3, 6.6, 4.0), v3(0.15, 0.0, 2.0)));
+        rack.push(block(v3(0.3, 0.3, 0.3), v3(-0.14, 3.9, 0.0)));
+        rack.extend([4.4, -0.4].map(|z| block(v3(2.5, 1.3, 1.0), v3(1.25, 2.2, z))));
+        let hang = one(Printed, &rack);
+        assert!(hang.iter().all(|f| matches!(f, Fault::Hangs { instead: Some((0, true)), .. })), "{hang:?}");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use super::cells::{Cells, Marks};
 use super::form::Form;
+use super::thick::AROUND;
 use crate::lines::{middles, Lines};
 use crate::wide::{dot, wide, W3};
 use em_base::par;
@@ -91,6 +92,13 @@ pub struct Spans<'a> {
     pub joined: Vec<[u32; 2]>,
 }
 
+/// The numbers of the lines below, at and above one.
+#[derive(Default)]
+pub struct Rows {
+    at: Option<[usize; 2]>,
+    first: [Option<usize>; 3],
+}
+
 impl Spans<'_> {
     /// Along these lines of a grid.
     pub fn of<'a>(form: &Form, grid: &'a Grid, laid: &'a Cells) -> Spans<'a> {
@@ -148,6 +156,26 @@ impl Spans<'_> {
             (Some(x), Some(y)) if x < self.grid.many[0] && y < self.grid.many[1] => self.line([x, y]),
             _ => 0..0,
         }
+    }
+
+    /// Those of all lines around one, by the steps `AROUND`. All of these are laid. `rows` is
+    /// what was found out for the one before.
+    pub fn around(&self, [x, y]: [usize; 2], rows: &mut Rows) -> [Range<usize>; 8] {
+        let [wide, deep] = self.grid.many;
+        rows.first = match rows.at {
+            Some(at) if at == [x, y] => rows.first,
+            // One after the other in a row have numbers one after the other.
+            Some(at) if [at[0] + 1, at[1]] == [x, y] => rows.first.map(|k| k.map(|k| k + 1)),
+            _ => [y.checked_sub(1), Some(y), Some(y + 1)].map(|y| y.filter(|y| *y < deep).and_then(|y| self.laid.number([x, y]))),
+        };
+        rows.at = Some([x, y]);
+        AROUND.map(|[a, b]| {
+            let within = x.checked_add_signed(a).is_some_and(|x| x < wide);
+            rows.first[(b + 1) as usize].filter(|_| within).map_or(0..0, |k| {
+                let k = k.wrapping_add_signed(a);
+                self.first[k] as usize..self.first[k + 1] as usize
+            })
+        })
     }
 
     /// Where every span is: the line that it is on.
