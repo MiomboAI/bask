@@ -166,8 +166,10 @@ each step for one way of writing: brackets and keys of other languages, units, c
 of style sheets, plain English, the order of words. Every line that comes out is then
 tried in the film, together with the lines it needs and no others, since a whole film
 takes seconds. Only if a single one compiles, and has all numbers and texts of the old
-one in it, is it offered; of several all are named and none is offered. A wrong line is
-worse than none, so a step leaves alone what it does not know. Words alone are not
+one in it, is it offered, and as the line to write only where the hand slipped in the old
+one; what was said in another way, or has several meanings, is told as what it may be. Of
+free English that the steps were not made for, four readings in ten are wrong. A wrong line
+is worse than none, so a step leaves alone what it does not know. Words alone are not
 enough: elsewhere a ball is where its middle is, the height may come last and lengths be
 in metres (`space`, `dwarfed`). Where no line comes out `advice` says what the line as a
 whole was about, if the first wrong word in it does not lead there. A new way of writing

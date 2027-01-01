@@ -1,4 +1,5 @@
-//! A wrong line is told together with the line as it should be, if there is only one that it can be.
+//! A wrong line is told together with the line as it should be, if there is only one that it can be:
+//! as the line to write where the hand slipped, and as what it may be where it was said in another way.
 
 use em_lang::{mend, Film};
 
@@ -8,9 +9,40 @@ fn told(text: &str) -> Vec<(u32, Option<String>, String)> {
     mend(text, errors).into_iter().map(|e| (e.span.line, e.mended, e.msg)).collect()
 }
 
-/// The line offered for the one in the middle of a small film.
+/// The line to write in place of the one in the middle of a small film, and the only one that this may be.
+fn answers(line: &str) -> (Option<String>, Option<String>) {
+    let (_, write, said) = told(&format!("mug\nplate\n{line}\nshot 1s")).into_iter().find(|e| e.0 == 3).unwrap_or_else(|| panic!("nothing is wrong with {line}"));
+    (write.clone(), write.or_else(|| only(&said)))
+}
+
+/// What a line may be read as, if that is one thing.
+fn only(said: &str) -> Option<String> {
+    said.split_once("; it may be read as: ").map(|(_, lines)| lines.to_string()).filter(|lines| !lines.contains(", or: "))
+}
+
 fn offered(line: &str) -> Option<String> {
-    told(&format!("mug\nplate\n{line}\nshot 1s")).into_iter().find(|e| e.0 == 3).unwrap_or_else(|| panic!("nothing is wrong with {line}")).1
+    answers(line).1
+}
+
+/// Who takes a finished line without a thought gets one only for a slip of the hand.
+#[test]
+fn only_a_slip_of_the_hand_is_answered_with_the_line_to_write() {
+    for (line, right) in [
+        ("tabel oak", "table oak"),
+        ("table mahagony", "table mahogany"),
+        ("MUG Red", "mug red"),
+        ("mug { color: red; }", "mug color red"),
+        ("mug at 10 cm,0", "mug at 10cm,0"),
+        ("box 10 x 20 x 5", "box 10x20x5"),
+        ("mug at [1,2]  # so", "mug at 1,2  // so"),
+        ("title Hello World", "title \"Hello World\""),
+    ] {
+        assert_eq!(answers(line).0.as_deref(), Some(right), "{line}");
+    }
+    for line in ["a red mug", "cup of tea", "sphere(r=5)", "rain", "night", "5 apples on plate", "on plate mug", "ball d=4", "shot 2s on mug bokeh"] {
+        let (write, may) = answers(line);
+        assert!(write.is_none() && may.is_some(), "{line}: {write:?}, {may:?}");
+    }
 }
 
 #[test]
@@ -206,18 +238,21 @@ fn what_is_said_of_a_line_is_about_the_line() {
 
 #[test]
 fn a_line_is_seen_where_it_stands() {
+    let told = |text: &str| told(text).into_iter().map(|(line, write, said)| (line, write.or_else(|| only(&said)), said)).collect::<Vec<_>>();
     // What others say of it holds.
     let ball = told("sphere 5 red\nmug on sphere\nshot 1s on sphere");
     assert_eq!(ball[0].1.as_deref(), Some("sphere = ball 5 red"));
     // A word that the film has a use for is none of ours.
     let own = told("def sunset\n  ball 3\nsunsett\nsunset\nshot 1s");
     assert_eq!(own[0].1.as_deref(), Some("sunset"));
-    // How far it is indented, and what it stands on.
+    // What it stands on, and for the line to write how far it is indented.
     let inner = told("table\n  red mug at 3,0\nshot 2s");
-    assert_eq!((inner[0].0, inner[0].1.as_deref()), (2, Some("  mug red at 3,0")));
+    assert_eq!((inner[0].0, inner[0].1.as_deref()), (2, Some("mug red at 3,0")));
+    let slip = told("table\n  mgu red at 3,0\nshot 2s");
+    assert_eq!((slip[0].0, slip[0].1.as_deref()), (2, Some("  mug red at 3,0")));
     // Values, and definitions that are used further down.
     let def = told("def post h=5\n  cylinder radius=1 height=h\npost 9\nshot 1s");
-    assert_eq!(def[0].1.as_deref(), Some("  cyl radius 1 height h"), "{def:?}");
+    assert_eq!(def[0].1.as_deref(), Some("cyl radius 1 height h"), "{def:?}");
     // What is cut, and what cuts it.
     let cut = told("difference steel\n  box 8,1,5\n  cyl 1 1\nshot 1s");
     assert_eq!(cut[0].1.as_deref(), Some("cut steel"), "{cut:?}");
@@ -238,9 +273,10 @@ fn a_line_is_seen_where_it_stands() {
 
 #[test]
 fn the_right_line_is_shown_below_the_mistake() {
-    let text = "table\n  red mug\nshot 1s";
-    let all = mend(text, Film::compile(text).unwrap().proofread());
-    assert_eq!(all[0].to_string(), "2:3 red is a colour: say first what has it, as in: ball 3 red\n  write: mug red");
+    let said = |text: &str| mend(text, Film::compile(text).map_or_else(|e| e, |f| f.proofread()))[0].to_string();
+    assert_eq!(said("table\n  red mug\nshot 1s"), "2:3 red is a colour: say first what has it, as in: ball 3 red; it may be read as: mug red");
+    let slip = said("tabel oak\nshot 1s");
+    assert!(slip.ends_with("\n  write: table oak"), "{slip}");
 }
 
 /// Whatever somebody writes is looked into and told, and nothing breaks off or goes round for ever.

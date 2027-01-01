@@ -1,12 +1,14 @@
 //! A mistake told together with the line as it should stand there. What the line may have meant
 //! comes from `foreign`; here each of these lines is tried in the film. Only if a single one of them
-//! makes sense is it offered. Are there two, both are named and the author has the choice: a
-//! wrong line would be worse than none.
+//! makes sense is it offered, and as the line to write only if the hand slipped in the old one.
+//! Whatever was said in another way, or has two meanings, is told as what it may be, and the author
+//! has the choice: a wrong line would be worse than none.
 
 use crate::build::{Library, OWN};
 use crate::error::Error;
 use crate::film::Film;
 use crate::foreign::{advice, measured, readings, says_nothing, Known};
+use crate::meant::closeness;
 use crate::pieces::{pieces, Piece};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -80,25 +82,33 @@ pub fn mend(text: &str, mut errors: Vec<Error>) -> Vec<Error> {
     for (k, mut ways) in told {
         let Some(error) = errors.iter_mut().find(|e| own(e, lines.len()) == Some(k)) else { continue };
         let line = text.lines().nth(k).unwrap_or_default();
-        let several = ways.len() > 1;
-        match ways.len() {
-            0 => {
-                let film = Lines { lines: &lines, broken: &wrong };
-                if let Some(better) = film.knowing(k, |known| advice(line, &error.msg, known)) {
-                    error.msg = better;
-                }
+        if ways.is_empty() {
+            let film = Lines { lines: &lines, broken: &wrong };
+            if let Some(better) = film.knowing(k, |known| advice(line, &error.msg, known)) {
+                error.msg = better;
             }
-            1 => error.mended = ways.pop(),
-            _ => {}
+        } else if ways.len() == 1 && slipped(line, &ways[0]) {
+            error.mended = ways.pop();
         }
         if let Some(more) = measured(line) {
             error.msg += &format!("; {more}");
         }
-        if several {
+        if !ways.is_empty() {
             error.msg += &format!("; it may be read as: {}", ways.iter().map(|w| w.trim()).collect::<Vec<_>>().join(", or: "));
         }
     }
     errors
+}
+
+/// Does the one line become the other by slips of the hand alone: letters, capitals, gaps and signs,
+/// with every word in its place?
+fn slipped(said: &str, meant: &str) -> bool {
+    let [said, meant] = [said, meant].map(|line| {
+        let parts = line.split(|c: char| !(c.is_alphanumeric() || c == '.')).map(|w| w.trim_end_matches('.').to_lowercase());
+        parts.filter(|w| !w.is_empty()).collect::<Vec<String>>()
+    });
+    let alike = |(a, b): (&String, &String)| a == b || closeness(a, b).is_some();
+    said.concat() == meant.concat() || said.len() == meant.len() && said.iter().zip(&meant).all(alike)
 }
 
 /// All that is wrong with a film. Things are laid out for a shot, and only then is it said what is
