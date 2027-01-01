@@ -18,7 +18,7 @@
 
 use super::grain::Grain;
 use super::{burnt, lines};
-use em_base::{v3, V3x8, V3};
+use em_base::{v3, Fx8, V3x8, V3};
 
 /// How much of red, green and blue each of the three kinds sees, about as in
 /// common cameras: fitted to the colours of a flame and of the red wax around it
@@ -32,11 +32,25 @@ const TRUST: f32 = 0.5;
 /// Light in which the curve of a camera has just reached white, mid grey being 0.18: three
 /// stops above it.
 pub const WHITE: f32 = 1.45;
-/// Light in which a photosite is full. Makers leave room above white, about two thirds of a
-/// stop by what photographers report of their raw files. Where photographs of lamps are at the
-/// top in blue and at 160 to 200 in green, they have 72 of red in the middle one of 84. Our
-/// scenes of lamps had 153 without that room and have 123 with it. More room changed little.
-const FULL: f32 = 1.6 * WHITE;
+/// Light in which a photosite is full. Makers leave room above white, a stop or a little less by
+/// what photographers report of their raw files. Where photographs of lamps are at the top in
+/// blue and at 160 to 200 in green, they have 72 of red in the middle one of 84. Our scenes of
+/// lamps had 153 without that room.
+const FULL: f32 = 2.0 * WHITE;
+
+/// What photosites hold of the light that falls on them. They count all of it up to white. From
+/// there on they fill up by and by, and are full at twice as much above white as they can hold.
+/// If they were full all at once, the others would catch up in a sudden step, and a blue lamp
+/// that is a little brighter on one side would be blue there and cyan here, with a torn edge.
+#[inline(always)]
+fn filled(c: V3x8) -> V3x8 {
+    let (white, room) = (WHITE, FULL - WHITE);
+    let one = |c: Fx8| {
+        let over = (c - Fx8::splat(white)).max(Fx8::splat(0.0)).min(Fx8::splat(2.0 * room));
+        c.min(Fx8::splat(white)) + over * (Fx8::splat(1.0) - over * Fx8::splat(0.25 / room))
+    };
+    V3x8 { x: one(c.x), y: one(c.y), z: one(c.z) }
+}
 
 /// What each kind of a mixture takes of eight colours.
 #[inline(always)]
@@ -82,7 +96,7 @@ impl Sensor {
 
     /// Colours as the sensor reads them.
     pub fn read(&self, c: V3x8) -> V3x8 {
-        self.told(mixed(&self.seen, c).min(V3x8::splat(V3::splat(FULL))))
+        self.told(filled(mixed(&self.seen, c)))
     }
 
     /// What the photosites count of the light of a whole picture. Before they do, `fall` makes of
@@ -99,10 +113,10 @@ impl Sensor {
         // Of a pixel that a lamp covers in part, that part is white and no more, or its rim would be
         // the wider the more room there is above white. So what the lamp has above it does not count.
         burnt::among(px, w, h, WHITE, |mean, dark, bright| {
-            let full = V3x8::splat(V3::splat(FULL));
-            let [below, most] = [dark, bright].map(|c| self.above(c.min(full)));
             let part = (mean - dark) / (bright - dark).max(V3x8::splat(V3::splat(1e-6)));
-            burnt::held(mean, dark, bright, FULL) - (below + (most - below) * part)
+            let [dark, bright] = [dark, bright].map(filled);
+            let [below, most] = [dark, bright].map(|c| self.above(c));
+            dark - below + (bright - dark - (most - below)) * part
         });
     }
 
@@ -181,6 +195,20 @@ mod tests {
         for lamp in [v3(0.1, 1.0, 0.45), v3(0.1, 0.35, 1.0), v3(0.05, 0.7, 1.0)] {
             let weakest = |k: f32| Sensor::new(DAYLIGHT).read_one(lamp * (k * WHITE)).to_array().into_iter().fold(9.0, f32::min) / WHITE;
             assert!(weakest(1.6) < 0.2 && weakest(8.0) > 0.999, "{lamp:?}: {} {}", weakest(1.6), weakest(8.0));
+        }
+    }
+
+    /// A lamp that is 6 % brighter on one side has one colour: no part of it steps by more than a
+    /// tenth of what a screen can show, where the strongest photosites fill up or elsewhere.
+    #[test]
+    fn no_colour_tips_within_a_lamp() {
+        let day = Sensor::new(DAYLIGHT);
+        let shown = |lamp: V3, step: i32| (day.read_one(lamp * (step as f32 * 0.0583).exp()) / WHITE).map(|c| c.min(1.0).powf(1.0 / 2.2));
+        for lamp in [v3(0.045, 0.06, 1.0), v3(0.15, 0.3, 1.0), v3(0.02, 0.6, 1.0), v3(0.03, 1.0, 0.1), v3(1.0, 0.45, 0.02)] {
+            for step in 0..60 {
+                let most = (shown(lamp, step + 1) - shown(lamp, step)).max_comp();
+                assert!(most < 0.1, "{lamp:?} at {step}: {most}");
+            }
         }
     }
 
