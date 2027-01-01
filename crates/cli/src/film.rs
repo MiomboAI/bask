@@ -2,7 +2,7 @@
 
 use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
-use crate::clock::Clock;
+use crate::clock::{Clock, Pace};
 use crate::effort::fewest;
 use crate::encode::{Encoder, Format};
 use crate::json::rounded;
@@ -28,7 +28,7 @@ pub fn render(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     format.ready()?;
     let mut enc = None;
     let start = Instant::now();
-    let mut done = 0;
+    let (mut done, mut pace) = (0, Pace::default());
     let shots = source.shots(args)?;
     // As many of a shot as are wanted.
     let wanted = |s: usize| {
@@ -51,8 +51,8 @@ pub fn render(args: &Args, answer: &Answer) -> Result<End, Wrong> {
             };
             clock.time("encode", || enc.frame(px, f as u32, answer))?;
             done += 1;
-            if done % 24 == 0 {
-                answer.progress(format!("shot {} frame {f}, {done} of {all}: {:.2} s/frame", s + 1, start.elapsed().as_secs_f32() / done as f32));
+            if let Some(far) = pace.after(done, all, start.elapsed().as_secs_f32()) {
+                answer.progress(far);
             }
             Ok(())
         })?;

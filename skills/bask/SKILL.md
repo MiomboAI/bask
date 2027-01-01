@@ -20,8 +20,8 @@ If `em` is not found then, it is `~/.local/bin/em`. Films need ffmpeg.
 
    A landscape can take 4 GB. After eight looks go on and say what is wrong.
 5. `em hear film.em` writes the sound alone and says what is heard when.
-6. `em render film.em --size 320 --draft -o first.mp4` moves and sounds within minutes: show that too and go on.
-7. `em render film.em --size 640 -o film.mp4` is the film: on 4 cores about a minute for each second, landscapes longer. Run it in the background and say how long. Without `--size` it is full HD, 4 to 20 times as long. One picture: `em look film.em --shot 1 --size 1920`.
+6. `em render film.em --size 320 --draft -o first.mp4` moves and sounds: show that too and go on.
+7. `em render film.em --size 640 -o film.mp4` is the film: on 4 cores about a minute for each second. Run it in the background and pass on the minutes it says are left. Without `--size` it is full HD, 4 to 20 times as long. One picture: `em look film.em --shot 1 --size 1920`.
 
 You are done when the last look left nothing to change and the render has told how many frames film.mp4 has.
 
