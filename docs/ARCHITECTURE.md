@@ -701,8 +701,8 @@ pairs the faces around an edge by the matter between them, every solid gets corn
 its own, and what is inside out is turned round.
 
 Solids of one body that stand in each other, as the spokes of a wheel end within its
-rim, are joined when they go into a file (`whole`, with `em-solid`), if it is certain that
-they fill what they did; a picture has them as they are. `lines` go through a body side by
+rim, are joined when they go into a file of triangles (`whole`, with `em-solid`), if it is
+certain that they fill what they did; pictures and true faces have them as they are. `lines` go through a body side by
 side and tell where each goes in and out, and along them `overlap` counts how much is
 there more than once.
 

@@ -358,7 +358,7 @@ mean and into roughness.
 closed is one solid there, corner to corner, even if it is put together of several, as a mug
 and its handle; you are told what is not closed, and of what is too fine for that. In
 `.step`, for programs that construct things, a round hole is one cylinder and a bent
-wire one smooth face. `--cut 3cm` draws the outlines of what is there 3 cm up: in `.svg
+wire one smooth face; there a handle stays a solid of its own, unless `join` makes them one. `--cut 3cm` draws the outlines of what is there 3 cm up: in `.svg
 .dxf` for a machine that cuts, where a round hole is a circle, and in `.pdf` for paper,
 as large as they are. `em check film.em --make` tells what of it cannot be made or will
 break: metal is milled, plastic and plain colour printed.

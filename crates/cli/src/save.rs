@@ -117,10 +117,11 @@ fn whole(args: &Args, answer: &Answer, out: &str, format: &Format) -> Result<End
     Ok(End::Good)
 }
 
-/// By the true faces of everything.
+/// By the true faces of everything. Solids that stand in each other stay as they are: joined they
+/// would have hundreds of small faces where a few round ones meet, and programs that construct
+/// things join them better.
 fn exact(args: &Args, answer: &Answer, out: &str) -> Result<End, Wrong> {
     let (model, besides) = stands(args, out)?;
-    let model = model.joined();
     let exact = Exact::new(&model);
     let [faces, round, smooth] = exact.faces();
     if faces > FACES {
