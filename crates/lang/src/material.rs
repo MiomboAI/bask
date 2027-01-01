@@ -924,6 +924,7 @@ mod tests {
         assert!(glass_s.items.iter().all(|i| i.materials[0].name == "glass"));
         assert_eq!(Film::compile("stones red\nvoid").unwrap().proofread(), []);
         assert_eq!(Film::compile("ground grass mountains\nshot 2s 50mm f8 from 0,3000,400 on 0,24000,-95000").unwrap().proofread(), []);
+        assert_eq!(Film::compile("ground sand dunes\nshot 2s 50mm f8 from 0,300,600 on 600,350,-3200").unwrap().proofread(), []);
     }
 
     #[test]

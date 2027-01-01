@@ -274,13 +274,49 @@ mod rained k=1 every=30
   ring = cos(s*6.283)*max(0,1-s*s*.35)^2*(1-age)^1.5
   bump = bump+.06*k*sum(ring)*smooth(.5,.35,rough)*smooth(.8,.95,up)
 
-// Landforms are treatments of the ground: `ground sand dunes`.
-mod dunes high=900 every=9000
+// Wind-sculpted desert dunes: sweeping sinuous crests where a convex windward
+// slope meets a planar 32-degree slip face along a crisp brink, with continuous
+// asymmetric wind ripples across the windward back and smooth avalanched sand on
+// the lee slope (`ground sand dunes`).
+mod dunes high=1450 every=11000
   g = (p.x,0,p.z)
-  w = p.x*.96+p.z*.28+3000*sfbm(g*.00008,3)
-  s = fract(w/every+.35)
-  long = .5+.5*sfbm(g*.00006+7,3)
-  displace = displace+high*(.35+.9*long)*smin(s/.74,(1-s)/.26,.06)+high*.12*sfbm(g*.0006,3)
+  c = -p.x*.34+p.z*.94
+  w0 = p.x*.94+p.z*.34
+  // Smooth low-frequency crest curvature (2 octaves only: sweeping S-curves, zero blocky kinks).
+  bend = 4400*sfbm((c*.000026+.3,0,w0*.000012),2)+820*sfbm(g*.000072+2,2)
+  w = w0+bend
+  u = fract(w/every+.35+.16*sfbm((w0*.000024+4,0,c*.000022),2))
+  // Bagnold convex windward slope with positive derivative right up to the brink,
+  // meeting the 32-degree slip face smoothly enough to avoid mesh faceting.
+  s = clamp(u/.73,0,1)
+  windward = (s^.92)*(1.22-.22*s)
+  slip = (1-u)/.27
+  prof = smin(windward,slip,.011)
+  crest_v = .44+.92*smooth(-.55,.65,sfbm((c*.000040+7,0,w0*.000015),2)+.22*sfbm(g*.00012+4,2))
+  erg = high*.34*sfbm(g*.000024+11,2)
+  trough = .05*smooth(.12,0,u)^2+.05*smooth(.92,1,u)^2
+  displace = high*crest_v*(prof+trough)+erg
+  // Crisp separation between wind-rippled windward flank and smooth avalanched slip face.
+  is_slip = smooth(.724,.738,u)*smooth(.994,.972,u)
+  wind_exp = smooth(.02,.15,u)*(1-is_slip)
+  // Continuous single-phase warped asymmetric wind ripples (never two-wave egg-carton dimples).
+  sw = 38*sfbm((c*.00085+.6,0,w0*.00042),3)+9*sfbm((c*.0028,0,w0*.0015)+2,2)
+  ph = (w0+sw)/15.5+.62*sfbm((c*.0016+5,0,w0*.0011),2)
+  st = fract(ph)
+  rip_a = smooth(0,.70,st)^1.4*smooth(1,.70,st)^.75
+  rip_n = (1-abs(sin((ph+.06*sin(ph*6.28318))*3.14159)))^1.35
+  rip_f = mix(rip_n,rip_a,.35)
+  rip_amp = .55+.55*smooth(-.45,.55,sfbm(g*.0020+3,3))
+  // Midground wind-scour streaks, subtle slip-face grain flow, and crisp sand grain.
+  scour = sfbm((c*.0038,0,w0*.00060)+9,4)
+  slump = smooth(.10,.65,sfbm((c*.0045,0,w0*.00085)+3,3))
+  grit_b = .14*sfbm(p*1.2,4)+.065*sfbm(p*4.8,3)
+  wind_b = wind_exp*(.82*rip_amp*rip_f+1.8*scour)+is_slip*(.06*slump+.04*sfbm((c*.022,0,w0*.0025),3))+grit_b
+  // Rich golden-ochre desert sand with subtle ripple-crest grain sorting.
+  color = color*rgb(1.12,.94,.76)*(1+.055*scour+.045*sfbm(g*.0009,4)+.058*wind_exp*(rip_f-.45)+.018*is_slip*(slump-.5))
+  rough = mix(.76,.58,is_slip*.55)
+  spec = .38
+  bump = bump*.25*(1-is_slip)+wind_b
 
 // Long hills, up to `high` cm: `ground grass hills`.
 mod hills high=2500
