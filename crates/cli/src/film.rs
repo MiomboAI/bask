@@ -29,14 +29,20 @@ pub fn render(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let mut enc = None;
     let start = Instant::now();
     let mut done = 0;
+    let shots = source.shots(args)?;
+    // As many of a shot as are wanted.
+    let wanted = |s: usize| {
+        let (a, b) = args.range("frames").unwrap_or((0, film.frames(s)));
+        a..b.min(film.frames(s))
+    };
+    let all: usize = shots.iter().map(|s| wanted(*s).len()).sum();
     let clock = if args.on("apart") { Clock::apart() } else { Clock::default() };
     let mut cache = Cache::default();
     let mut track = Track { fade: film.fades(), ..Track::default() };
-    for s in source.shots(args)? {
+    for s in shots {
         let frames = film.frames(s);
         let mut take = Take::new(&source, s, std::mem::take(&mut cache), (w, h), spp)?;
-        let (a, b) = args.range("frames").unwrap_or((0, frames));
-        take.film(a..b.min(frames), &clock, answer, |f, px| {
+        take.film(wanted(s), &clock, answer, |f, px| {
             // Opened with the first picture, so that a mistake in the film
             // does not cost the previous version.
             let enc = match &mut enc {
@@ -46,7 +52,7 @@ pub fn render(args: &Args, answer: &Answer) -> Result<End, Wrong> {
             clock.time("encode", || enc.frame(px, f as u32, answer))?;
             done += 1;
             if done % 24 == 0 {
-                answer.progress(format!("shot {} frame {f}: {:.2} s/frame", s + 1, start.elapsed().as_secs_f32() / done as f32));
+                answer.progress(format!("shot {} frame {f}, {done} of {all}: {:.2} s/frame", s + 1, start.elapsed().as_secs_f32() / done as f32));
             }
             Ok(())
         })?;

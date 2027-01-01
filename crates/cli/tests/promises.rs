@@ -27,12 +27,16 @@ fn what_an_agent_reads_is_short() {
     let (first, help) = (page(&["card"]), page(&["help"]));
     let topics = include_str!("../../../docs/LANGUAGE.md").split("\n## ").skip(1).map(|p| p.lines().next().unwrap_or_default());
     let commands = help.lines().filter_map(|l| l.strip_prefix("  em ")?.split(' ').next());
+    let tools: String = include_str!("../src/mcp/tools.json").lines().map(str::trim).collect();
+    let tools = tools.replace("\": ", "\":").replace(", \"", ",\"");
     let texts = [
         ("the skill".to_string(), 1200, include_str!("../../../skills/emulsion/SKILL.md").to_string()),
         ("llms.txt".into(), 450, include_str!("../../../llms.txt").into()),
         ("em card".into(), 1400, first),
         ("em words".into(), 1100, page(&["words"])),
         ("em help".into(), 330, help.clone()),
+        // Signs close together are more than is told here, and come out a sixth too high: these are 600.
+        ("the tools of em mcp".into(), 705, tools),
     ];
     let topics = topics.map(|t| (format!("em card {t}"), 1600, page(&["card", t])));
     // Two kinds of pictures come from `look`, with light and without.

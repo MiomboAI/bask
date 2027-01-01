@@ -1,0 +1,78 @@
+[
+  {
+    "name": "look",
+    "description": "Makes, changes or just shows a film: a picture, and what stands where. A change is answered by what became different, and not kept if it breaks the film.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "film": {"type": "string", "description": "its file: cup.em"},
+        "text": {"type": "string", "description": "a new film, a thing per line, then a shot: `mug red on table\nball 3 at 12,5\nshot 4s`. cm. `help` has the language"},
+        "old": {"type": "string", "description": "part of its text that `new` replaces"},
+        "new": {"type": "string"},
+        "undo": {"type": "boolean", "description": "takes the last change back"},
+        "at": {"type": "string", "description": "seconds: 1.5,4"},
+        "size": {"type": "integer", "description": "width, else 384"},
+        "from": {"type": "string", "description": "shapes only: front back left right top bottom corner"},
+        "spp": {"type": "integer", "description": "24: true light, slow; else a sketch"}
+      },
+      "required": ["film"]
+    }
+  },
+  {
+    "name": "check",
+    "description": "As look, without the picture: what stands where, and what is wrong.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "film": {"type": "string"},
+        "text": {"type": "string"},
+        "old": {"type": "string"},
+        "new": {"type": "string"},
+        "undo": {"type": "boolean"},
+        "make": {"type": "boolean", "description": "also what cannot be printed or milled"}
+      },
+      "required": ["film"]
+    }
+  },
+  {
+    "name": "help",
+    "description": "The language on one page: read it before the first film. With `about`, a topic of it or single words: what they are and take.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "about": {"type": "string", "description": "physics, or: mug walnut"}
+      }
+    },
+    "annotations": {"readOnlyHint": true}
+  },
+  {
+    "name": "render",
+    "description": "Starts making the video, and tells how far it is when called again.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "film": {"type": "string"},
+        "out": {"type": "string", "description": ".mp4 .webm .mov; else as the film"},
+        "size": {"type": "integer", "description": "width, else 1920"},
+        "draft": {"type": "boolean", "description": "quick"},
+        "stop": {"type": "boolean"}
+      },
+      "required": ["film"]
+    }
+  },
+  {
+    "name": "save",
+    "description": "Writes what stands there as a model, or a cut through it as a drawing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "film": {"type": "string"},
+        "out": {"type": "string", "description": ".glb .stl .3mf .obj .step; cut: .svg .dxf .pdf"},
+        "only": {"type": "string", "description": "one thing by its name"},
+        "cut": {"type": "string", "description": "height: 3cm"},
+        "at": {"type": "string", "description": "second"}
+      },
+      "required": ["film", "out"]
+    }
+  }
+]

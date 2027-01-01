@@ -16,13 +16,17 @@ pub fn words(args: &Args, answer: &Answer) -> Result<End, Wrong> {
             answer.item("subjects", object([("about", about.into()), ("words", names.into_iter().collect())]));
         }
     }
+    let mut end = End::Good;
     for word in args.words.iter().map(|w| w.to_lowercase()) {
         for meaning in meanings(&film, &word) {
+            if let Meaning::None(_) = meaning {
+                end = End::Unknown;
+            }
             meaning.lines(&word).iter().for_each(|l| answer.line(l));
             answer.item("words", meaning.facts(&word));
         }
     }
-    Ok(End::Good)
+    Ok(end)
 }
 
 /// What there is to say about a word.
@@ -78,7 +82,7 @@ impl Meaning {
             Meaning::Card(page, text) => object([word, ("from", called(page).into()), ("text", text.clone().into())]),
             Meaning::Understood(said, meant) => object([word, ("text", said.clone().into()), ("means", meant.clone().into())]),
             // None at all is an answer too.
-            Meaning::None(near) => Json::Object(vec![word, ("near", near.iter().cloned().collect())]),
+            Meaning::None(near) => Json::from([word, ("near", near.iter().cloned().collect())]),
         }
     }
 }

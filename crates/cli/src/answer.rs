@@ -31,6 +31,8 @@ pub enum End {
     Good,
     /// Something is wrong with the film, and all of it has been told.
     Found,
+    /// A word that was asked about is none. What is near it has been told.
+    Unknown,
 }
 
 /// Why a command could not do what it was asked for.
@@ -67,6 +69,7 @@ pub fn ended(end: &Result<End, Wrong>) -> (i32, &'static str) {
     match end {
         Ok(End::Good) => (0, "good"),
         Err(Wrong::Film { .. }) => (1, "film"),
+        Ok(End::Unknown) => (1, "unknown"),
         Err(Wrong::Command(_)) => (2, "command"),
         Ok(End::Found) => (3, "found"),
     }

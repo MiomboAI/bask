@@ -786,11 +786,22 @@ can keep what is told and give it back. Pieces go out at once and in order, so a
 rendering is not silent, and what was told before a mistake came up is not lost.
 
 A command ends well (`em` with 0), or with something found that looks wrong (3), or it
-could not be done because of the film (1) or of what was asked for (2). `answer::ended`
+could not be done because of the film (1) or of what was asked for (2). A word that
+`em words` does not know is a 1 as well. `answer::ended`
 is the only place that knows these numbers. With `--json`, `json` keeps all that is told
 and writes it at the end as one object on one line; its names are in `em help json`, and
 a test holds the two together. An error in a film has its place there, as the language
 gives it. What ffmpeg complains of is caught and told as a remark.
+
+`em mcp` (`mcp/`) serves a language model by the Model Context Protocol on the standard
+streams. Each call runs `em` anew with `--json`, in the folder of the films, so that a
+mistake in it or too little memory ends one answer and not the server. The server itself
+keeps only what no single run can know: how films were before each change, what `em check`
+said of them, so that after a change it can tell what became different, and which files
+were made of a film that has changed since. `line` reads the input beside the work, so
+that a call can be called off and the end of the input ends all; `protocol` knows the
+messages, `tools` the tools, whose descriptions are in `tools.json` and whose options are
+those in the table of `commands`. `reader` reads JSON from others.
 
 ## Working on it
 

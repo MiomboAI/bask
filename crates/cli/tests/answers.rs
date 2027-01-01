@@ -3,6 +3,7 @@
 mod program;
 
 use program::{em, said};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
@@ -20,7 +21,7 @@ fn run(dir: &PathBuf, line: &str) -> Output {
     em().current_dir(dir).env("EM_THREADS", "2").args(line.split(' ')).output().expect("it starts")
 }
 
-const ENDS: [(&str, i32, &str); 12] = [
+const ENDS: [(&str, i32, &str); 13] = [
     ("check good.em", 0, "good"),
     ("check bad.em", 1, "film"),
     ("check none.em", 2, "command"),
@@ -30,7 +31,8 @@ const ENDS: [(&str, i32, &str); 12] = [
     ("look bad.em", 1, "film"),
     ("save good.em a.stl", 0, "good"),
     ("save good.em a.doc", 2, "command"),
-    ("words mug coffe zzzz", 0, "good"),
+    ("words mug white", 0, "good"),
+    ("words mug coffe zzzz", 1, "unknown"),
     ("words --nonsense", 2, "command"),
     ("render bad.em", 1, "film"),
 ];
@@ -45,7 +47,7 @@ fn the_end_tells_what_was_wrong() {
         let text = String::from_utf8(json.stdout).unwrap();
         assert_eq!(json.status.code(), Some(code), "em {line} --json: {text}");
         assert!(text.starts_with(&format!("{{\"end\":\"{word}\"")) && text.ends_with("}\n") && text.lines().count() == 1, "em {line} --json: {text}");
-        assert_eq!(text.contains("\"errors\":"), code == 1 || code == 2, "{text}");
+        assert_eq!(text.contains("\"errors\":"), word == "film" || word == "command", "{text}");
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -76,5 +78,43 @@ fn nobody_has_to_listen() {
         drop((child.stdout.take(), child.stderr.take()));
         assert_eq!(child.wait().unwrap().code(), Some(code), "em {line}");
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// As a client by the Model Context Protocol has it, in its revision of July 2026 and with
+/// the greeting of those before.
+#[test]
+fn a_server_answers_until_its_input_ends() {
+    let dir = films("server");
+    let mut server = em().arg("mcp").arg(&dir).env("EM_THREADS", "2").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (mut to, mut from) = (server.stdin.take().unwrap(), BufReader::new(server.stdout.take().unwrap()));
+    let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
+    let call = |tool: &str, args: &str| format!(r#""method":"tools/call","params":{{{meta},"name":"{tool}","arguments":{{{args}}}}}"#);
+    let asked = [
+        (r#""method":"tools/list""#.to_string(), "-32602"),
+        (format!(r#""method":"server/discover","params":{{{meta}}}"#), r#""supportedVersions":["2026-07-28"]"#),
+        (format!(r#""method":"tools/list","params":{{{meta}}}"#), r#""name":"look""#),
+        (call("look", r#""film":"new.em","text":"mug red on table\nshot 1s","size":48"#), r#""type":"image","data":"iVBOR"#),
+        (call("check", r#""film":"new.em","old":"red","new":"blue""#), "blue stoneware"),
+        (call("check", r#""film":"new.em","old":"blue","new":"blue )""#), "new.em is as it was"),
+        (call("check", r#""film":"new.em","undo":true"#), "red stoneware"),
+        (call("check", r#""film":"good.em","text":"ball 3\nshot 1s""#), "was not written here"),
+        (call("check", r#""film":"../good.em""#), r#""isError":true"#),
+        (call("help", r#""about":"mug""#), "A mug"),
+        (call("help", r#""about":"physics""#), "physics"),
+        (call("save", r#""film":"new.em","out":"new.stl""#), "triangles"),
+        (call("dance", ""), "Unknown tool: dance"),
+        (r#""method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}"#.into(), r#""protocolVersion":"2025-06-18""#),
+        (r#""method":"ping""#.into(), r#""result":{}"#),
+    ];
+    for (i, (request, says)) in asked.iter().enumerate() {
+        writeln!(to, r#"{{"jsonrpc":"2.0","id":{i},{request}}}"#).unwrap();
+        let mut answer = String::new();
+        from.read_line(&mut answer).unwrap();
+        assert!(answer.starts_with(&format!(r#"{{"jsonrpc":"2.0","id":{i},"#)) && answer.contains(says), "{request}: {answer}");
+    }
+    drop(to);
+    assert!(server.wait().unwrap().success());
+    assert_eq!(std::fs::read_to_string(dir.join("new.em")).unwrap(), "mug red on table\nshot 1s");
     std::fs::remove_dir_all(dir).unwrap();
 }

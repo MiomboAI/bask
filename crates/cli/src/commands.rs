@@ -4,7 +4,7 @@
 
 use crate::answer::{Answer, End, Wrong};
 use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, PLANE, SECOND, SECONDS, SIDE, SIZE, WHOLE};
-use crate::{bench, card, check, example, film, help, light, save, sheet, sound, words};
+use crate::{bench, card, check, example, film, help, light, mcp, save, sheet, sound, words};
 use em_lang::hint;
 
 #[derive(Debug)]
@@ -70,7 +70,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "words",
         takes: Takes::Any("NAME"),
-        does: "every thing, material, light and place there is, or what one of them is and takes",
+        does: "every thing, material, light and place, or what one of them is and takes",
         options: &[JSON],
         example: "em words mug dusty study",
         run: words::words,
@@ -99,7 +99,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "look",
         takes: Takes::One("FILE"),
-        does: "one picture (PNG) of the middle of every shot, or of the moments asked for; --plain: only shapes",
+        does: "the middle of every shot as a picture (PNG), or moments asked for; --plain: only shapes",
         options: &[
             Opt::new("at", SECONDS, "these seconds of the film, or of the --shot"),
             SHOT,
@@ -126,7 +126,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "hear",
         takes: Takes::One("FILE"),
-        does: "the sound of the film (WAV), and in words what is heard when",
+        does: "the sound (WAV), and in words what is heard when",
         options: &[Opt::new("o", FILE, "where to write it").or("out.wav"), THREADS],
         example: "em hear film.em -o film.wav",
         run: sound::hear,
@@ -152,7 +152,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "save",
         takes: Takes::Two("FILE", "OUT"),
-        does: "what stands in the film at one moment as a model for other programs (.glb .stl .3mf .obj .step and more), or a cut through it as a drawing (.svg .dxf .pdf)",
+        does: "what stands there at one moment as a model (.glb .stl .3mf .obj .step and more), or a cut through it as a drawing (.svg .dxf .pdf)",
         options: &[
             Opt::new("only", NAME, "one thing by the name that em check calls it by, as it is there but with its foot at the origin, or the place"),
             Opt::new("cut", HEIGHT, "for .svg, .dxf and .pdf, how far up from the ground, or from the foot of the one thing; otherwise half way up"),
@@ -167,7 +167,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "light",
         takes: Takes::One("PLACE"),
-        does: "how much light falls on a thing in the middle of a place or a film, and from where",
+        does: "how much light falls on a thing in a place or a film, and from where",
         options: &[
             Opt::new("o", FILE, "also a picture of the view all around"),
             Opt::new("spp", WHOLE, "paths of light per pixel").or("16"),
@@ -177,9 +177,17 @@ pub const COMMANDS: &[Command] = &[
         run: light::light,
     },
     Command {
+        name: "mcp",
+        takes: Takes::Maybe("FOLDER"),
+        does: "a server (MCP) for language models",
+        options: &[],
+        example: "em mcp films",
+        run: mcp::mcp,
+    },
+    Command {
         name: "bench",
         takes: Takes::Maybe("DIR"),
-        does: "processor time and error on fixed scenes, for work on the renderer",
+        does: "time and error on fixed scenes, for work on the renderer",
         options: &[
             Opt::new("only", NAMES, "only these scenes"),
             Opt::new("spp", PATHS, "paths of light per pixel").or("16"),

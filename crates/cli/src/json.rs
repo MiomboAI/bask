@@ -4,14 +4,16 @@
 use crate::answer::{End, Told, Wrong};
 use crate::phrase::short;
 use em_lang::{told, Error};
+use std::borrow::Cow;
 use std::fmt::{self, Display, Formatter, Write};
 use std::sync::Mutex;
 
 /// What `em help json` tells. Names stay as they are; new ones may come.
 pub const ABOUT: &str = "--json, of check look render save words: one object on one line, and no other words but progress.
 Lengths are numbers in cm, times in seconds. What there is none of is left out.
-  end       good, film, command or found; em ends with 0 1 2 3 for these, with and without --json:
-            all is well, the film is wrong, the command cannot be done, check has found problems
+  end       good, film, unknown, command or found; em ends with 0 1 1 2 3 for these, with and without
+            --json: all is well, the film is wrong, there is no such word, the command cannot be done,
+            check has found problems
   errors    line, column, message, as far as there is a place
   files     what was written
   remarks   texts; with ! what looks wrong
@@ -24,12 +26,32 @@ Lengths are numbers in cm, times in seconds. What there is none of is left out.
             or word from text, or word text means, or word near
   --version version";
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Json {
+    #[default]
+    Null,
+    Bool(bool),
     Text(String),
     Number(f64),
     List(Vec<Json>),
-    Object(Vec<(&'static str, Json)>),
+    Object(Vec<(Cow<'static, str>, Json)>),
+}
+
+impl Json {
+    /// What an object has under this name.
+    pub fn get(&self, name: &str) -> Option<&Json> {
+        let Json::Object(all) = self else { return None };
+        all.iter().find(|(n, _)| n == name).map(|(_, v)| v)
+    }
+    pub fn text(&self) -> Option<&str> {
+        if let Json::Text(text) = self { Some(text) } else { None }
+    }
+}
+
+impl<const N: usize> From<[(&'static str, Json); N]> for Json {
+    fn from(all: [(&'static str, Json); N]) -> Json {
+        Json::Object(all.into_iter().map(|(name, v)| (name.into(), v)).collect())
+    }
 }
 
 impl From<&str> for Json {
@@ -66,12 +88,14 @@ pub fn lengths(all: &[f32]) -> Json {
 /// An object of what there is: empty texts and lists are left out.
 pub fn object<const N: usize>(all: [(&'static str, Json); N]) -> Json {
     let is_there = |v: &Json| !matches!(v, Json::Text(t) if t.is_empty()) && !matches!(v, Json::List(l) if l.is_empty());
-    Json::Object(all.into_iter().filter(|(_, v)| is_there(v)).collect())
+    Json::Object(all.into_iter().filter(|(_, v)| is_there(v)).map(|(name, v)| (name.into(), v)).collect())
 }
 
 impl Display for Json {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         match self {
+            Json::Null => f.write_str("null"),
+            Json::Bool(b) => write!(f, "{b}"),
             Json::Text(text) => quoted(f, text),
             // JSON has no word for what is no number.
             Json::Number(n) if !n.is_finite() => f.write_str("null"),
@@ -86,7 +110,9 @@ impl Display for Json {
             Json::Object(all) => {
                 f.write_char('{')?;
                 for (i, (name, v)) in all.iter().enumerate() {
-                    write!(f, "{}\"{name}\":{v}", if i > 0 { "," } else { "" })?;
+                    f.write_str(if i > 0 { "," } else { "" })?;
+                    quoted(f, name)?;
+                    write!(f, ":{v}")?;
                 }
                 f.write_char('}')
             }
@@ -139,10 +165,10 @@ impl Kept {
             Err(Wrong::Film { errors, .. }) if !errors.is_empty() => errors.iter().map(mistake).collect(),
             Err(e) => vec![object([("message", e.to_string().into())])],
         };
-        let mut all = vec![("end", crate::answer::ended(end).1.into())];
+        let mut all: Vec<(&str, Json)> = vec![("end", crate::answer::ended(end).1.into())];
         all.extend((!errors.is_empty()).then_some(("errors", Json::List(errors))));
         all.extend(self.0.into_inner().unwrap());
-        Json::Object(all)
+        Json::Object(all.into_iter().map(|(name, v)| (name.into(), v)).collect())
     }
 }
 
