@@ -320,7 +320,7 @@ pub const PLANTS: &[Prim] = &[
             ("cuts", Much(14.0)),
             ("worn", Num(0.5)),
             ("sunk", Num(0.0)),
-            ("seg", Num(24.0)),
+            ("seg", Num(32.0)),
             ("seed", Num(0.0)),
         ],
         points: false,

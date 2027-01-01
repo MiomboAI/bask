@@ -5,6 +5,7 @@
 //! different ones are repeated turned and tilted, so memory depends on how
 //! many levels of detail there are and not on how far the land goes.
 
+use super::land::Footprint;
 use super::{Conditions, Soil, Thing, Viewpoint, Vista, REACH};
 use crate::args::Want;
 use crate::ast::{Cmd, Span};
@@ -118,6 +119,10 @@ struct Spot {
 pub struct Crop {
     beds: Vec<Rc<Group>>,
     spots: Vec<Spot>,
+    /// Number of single-copy level-0 beds at the start of `beds`.
+    singles: usize,
+    /// Horizontal base radius of each single-copy bed, cm.
+    radii: Vec<f32>,
     /// How much they lean with the wind, relative to what is usual, and how
     /// tall they are.
     sway: f32,
@@ -321,6 +326,7 @@ impl Builder<'_> {
         soil: &Soil,
         now: &Conditions,
         out: &mut Group,
+        feet: &mut Vec<Footprint>,
     ) -> Result<()> {
         let crop = match self.cache.crops.get(&v.id) {
             Some(c) => c.clone(),
@@ -333,6 +339,14 @@ impl Builder<'_> {
         let t = self.env.clock.t;
         for spot in &crop.spots {
             let mut xf = spot.xf;
+            if spot.bed < crop.singles {
+                let scale = xf.mean_scale();
+                let r = crop.radii[spot.bed] * scale;
+                let tall = crop.tall * scale;
+                if tall >= 16.0 && r >= 14.0 && r <= 320.0 && now.view.distance(xf.o) < 6500.0 {
+                    feet.push(Footprint { x: xf.o.x, z: xf.o.z, r, tall, seed: spot.id as u32 });
+                }
+            }
             if crop.sway > 0.0 {
                 let w = now.wind.lean(xf.o, t, crop.tall, spot.id) * crop.sway;
                 xf.y = v3(w.x, 1.0 - 0.4 * w.len2(), w.z) * xf.y.len();
@@ -445,7 +459,18 @@ impl Builder<'_> {
         }
         let held = beds.iter().flat_map(|b| &b.pieces).map(|p| p.shape.mesh.tri.len()).sum();
         self.room_to_sow(held).or_else(|e| err(s.thing.at, e))?;
-        Ok(Crop { beds, spots, sway, tall })
+        let singles = levels[0].kinds;
+        let radii = (0..singles)
+            .map(|k| {
+                let g = &beds[k];
+                if tall >= 120.0 {
+                    girth(g, 28.0, 26.0)
+                } else {
+                    girth(g, (tall * 0.22).max(2.0), (tall * 0.35).max(4.0))
+                }
+            })
+            .collect();
+        Ok(Crop { beds, spots, singles, radii, sway, tall })
     }
 }
 

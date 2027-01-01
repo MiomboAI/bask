@@ -19,6 +19,68 @@ const MOST: usize = 1_000_000;
 /// Objects rest on relief as felt over this radius, cm.
 const FOOT: f32 = 2.0;
 
+/// A stone or trunk standing on soft ground (sand or snow) that dents or banks
+/// drifts around its foot.
+#[derive(Copy, Clone)]
+pub(super) struct Footprint {
+    pub x: f32,
+    pub z: f32,
+    pub r: f32,
+    pub tall: f32,
+    pub seed: u32,
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Height change, cm, where soft ground (snow or loose sand) yields or drifts
+/// around stones and tree trunks.
+pub(super) fn mould(p: V3, feet: &[Footprint], snow: bool, wind: [f32; 2]) -> f32 {
+    let mut dh = 0.0f32;
+    for fp in feet {
+        let lim = 3.2 * fp.r;
+        let (dx, dz) = (p.x - fp.x, p.z - fp.z);
+        if dx.abs() > lim || dz.abs() > lim {
+            continue;
+        }
+        let dist = dx.hypot(dz);
+        let u = dist / fp.r;
+        if u >= 3.2 {
+            continue;
+        }
+        let fade = smoothstep(3.2, 2.2, u);
+        let ph = hash::unit(fp.seed) * std::f32::consts::TAU;
+        let th = dz.atan2(dx);
+        let var = 1.0 + 0.26 * (2.0 * th + ph).sin() + 0.16 * (3.0 * th - ph * 1.7).cos();
+        let dot = (dx * wind[0] + dz * wind[1]) / dist.max(1e-3);
+        let delta = if snow {
+            if fp.tall >= 120.0 {
+                // Recessed tree-well around the root flare and swept teardrop drift.
+                let rad = fp.r.clamp(12.0, 28.0);
+                let well = -0.52 * rad * smoothstep(1.85, 0.72, u) * (0.75 + 0.25 * var);
+                let drift = 0.44 * rad * (0.35 + 0.65 * dot.max(0.0)) * var * (-((u - 1.85) / 0.65).powi(2)).exp();
+                well + drift
+            } else {
+                // Wind-packed snow cushion banking against a stone and lee scour hollow.
+                let bank = 0.28 * fp.r * (0.35 + 0.65 * (0.5 + 0.5 * dot)) * var * (-((u - 1.18) / 0.55).powi(2)).exp();
+                let scour = -0.12 * fp.r * (-dot).max(0.0) * (-((u - 1.35) / 0.42).powi(2)).exp();
+                bank + scour
+            }
+        } else if fp.tall < 240.0 && fp.tall >= 16.0 && fp.r >= 14.0 {
+            // Loose sand settles slightly around a heavy boulder and banks into a gentle rim.
+            let seat = -0.045 * fp.r * (-((u - 1.02) / 0.28).powi(2)).exp();
+            let rim = 0.055 * fp.r * (0.55 + 0.45 * dot) * var * (-((u - 1.55) / 0.50).powi(2)).exp();
+            seat + rim
+        } else {
+            0.0
+        };
+        dh += delta * fade;
+    }
+    dh
+}
+
 pub struct Land {
     /// Height over `p`, if a shape was given.
     shape: Option<Program>,
@@ -33,6 +95,13 @@ pub struct Land {
 }
 
 impl Land {
+    /// Loose ground that yields around stones and trunks: `Some(true)` for snow,
+    /// `Some(false)` for loose sand, `None` for firm soil, turf, rock or paving.
+    pub(super) fn soft(&self) -> Option<bool> {
+        let s = self.mat.stock;
+        (s.speed < 0.5 && s.density < 1.9).then_some(s.density < 0.55)
+    }
+
     /// Heights as seen with samples `spacing` apart.
     fn heights(&self, p: &[V3], spacing: impl Fn(usize) -> f32 + Copy) -> Vec<f32> {
         let field = |f: &Program, p: &[V3]| {
@@ -88,8 +157,26 @@ impl Builder<'_> {
         Ok((land, got.place))
     }
 
-    pub(super) fn raise_land(&mut self, l: &Land, v: &Vista, end: &Horizon, view: &Viewpoint) -> Result<Piece> {
-        let key = [view.key(), v.at.y.to_bits() as u64, end.key()].into_iter().fold(l.key, hash::combine64);
+    pub(super) fn raise_land(
+        &mut self,
+        l: &Land,
+        v: &Vista,
+        end: &Horizon,
+        view: &Viewpoint,
+        feet: &[Footprint],
+        wind: [f32; 2],
+    ) -> Result<Piece> {
+        let soft = l.soft();
+        let active = if soft.is_some() { feet } else { &[] };
+        let mut key = [view.key(), v.at.y.to_bits() as u64, end.key()].into_iter().fold(l.key, hash::combine64);
+        for fp in active {
+            key = [fp.x.to_bits(), fp.z.to_bits(), fp.r.to_bits(), fp.tall.to_bits(), fp.seed]
+                .into_iter()
+                .fold(key, |k, n| hash::combine64(k, n as u64));
+        }
+        if !active.is_empty() {
+            key = hash::combine64(key, wind[0].to_bits() as u64 ^ ((wind[1].to_bits() as u64) << 32));
+        }
         let at = v.at;
         let mesh = || {
             let excess = |e: &Edge| {
@@ -108,7 +195,20 @@ impl Builder<'_> {
                 let shading = (e.len / (3.0 * net * long)).min(e.error / (0.02 * e.len));
                 (e.len / (40.0 * px * long)).max(outline).max(shading)
             };
-            let heights = |p: &[V3], s: &[f32]| l.heights(p, |k| s[k]).iter().zip(p).map(|(h, p)| h + end.rise(*p + at)).collect();
+            let heights = |p: &[V3], s: &[f32]| {
+                l.heights(p, |k| s[k])
+                    .iter()
+                    .zip(p)
+                    .map(|(h, p)| {
+                        let w = *p + at;
+                        let drift = match soft {
+                            Some(snow) if !active.is_empty() => mould(w, active, snow, wind),
+                            _ => 0.0,
+                        };
+                        h + end.rise(w) + drift
+                    })
+                    .collect()
+            };
             Ok((terrain(REACH, MOST, &heights, &excess), false))
         };
         Ok(Piece {
@@ -121,5 +221,24 @@ impl Builder<'_> {
             off_camera: false,
             slight: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loose_sand_and_snow_mould_around_boulders_and_trunks() {
+        let trunk = Footprint { x: 0.0, z: 0.0, r: 22.0, tall: 600.0, seed: 7 };
+        let rock = Footprint { x: 0.0, z: 0.0, r: 25.0, tall: 35.0, seed: 11 };
+        let wind = [1.0, 0.0];
+        // A tree trunk on snow forms a recessed well at its collar and a wind-swept drift downwind.
+        assert!(mould(v3(20.0, 0.0, 0.0), &[trunk], true, wind) < -3.0);
+        assert!(mould(v3(42.0, 0.0, 0.0), &[trunk], true, wind) > 2.0);
+        assert_eq!(mould(v3(150.0, 0.0, 0.0), &[trunk], true, wind), 0.0);
+        // A boulder on loose sand settles slightly at its collar and banks a gentle rim outside.
+        assert!(mould(v3(25.0, 0.0, 0.0), &[rock], false, wind) < 0.0);
+        assert!(mould(v3(42.0, 0.0, 0.0), &[rock], false, wind) > 0.0);
     }
 }

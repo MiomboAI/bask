@@ -94,7 +94,7 @@ out of it, whose origin is at 0. `ship` is a coaster for its horizon. `pool 900
 (`birch|pine|fir`) a wood of all ages with ferns, bushes and what fell. By
 themselves: `tree birch|pine|fir|palm 12m` (`crowd .6`: with a narrower crown, except
 the palm), `bush fern tuft tallgrass reed litter` (`tree bare`, `bush bare` in winter),
-`trunk` (a tall pine, bare below), `rock 30 mossy .5` (radius) and `stones`; flowers
+`trunk` (a tall pine, bare below), `rock 30 mossy .5` (radius; `granite|basalt|slate|limestone|sandstone`) and `stones`; flowers
 `daisy poppy tulip rose cornflower buttercup sunflower` in any colour, with a `head`
 to look at (`close on f.head`); `tuft h 18 beads` has dew along its blades.
 `sow tuft every 6 where EXPR(p) to 50m` covers land with copies of anything

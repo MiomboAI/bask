@@ -250,6 +250,18 @@ mat slate color=rgb(.062,.068,.077)
   rough = .52+.10*silk+.05*lay
   bump = .026*plate+.05*sfbm(p*(.3,.6,.3)+o,3)+.006*silk+.003*sfbm(p*9,3)
 
+// Dark fine-grained volcanic stone, broken along rough joints.
+mat basalt color=rgb(.090,.094,.102)
+  stock = 2.9,5.2,65
+  o = id*50
+  w = (p.x*.86+p.z*.51,(p.y*.92+p.x*.28-p.z*.25)*1.5,p.z*.86-p.x*.51)+o
+  facet = .6*ridge(w*.08,4)+.4*ridge(w*.24+5,3)
+  pit = smooth(.38,.86,spots(p*2.2+o,3,.7))
+  grain = .45*sfbm(p*2.8+o,4)+.30*sfbm(p*11+o,3)
+  color = color*(1+.28*grain)*(.78+.42*facet)*(1-.25*pit)
+  rough = clamp(.76+.16*sfbm(p*1.5+o,3)-.12*facet+.10*pit,.58,.94)
+  bump = .18*(facet-.5)+.06*grain-.09*pit
+
 // Yellow-brown and grainy, in soft layers.
 mat sandstone color=rgb(.45,.33,.205)
   stock = 2.2,3,15
@@ -363,9 +375,11 @@ mat cobble : gravel color=rgb(.20,.185,.165) coarse=4.5
 mat sand color=rgb(.47,.345,.205)
   stock = 1.6,.3,1
   grain = cells(p*22)
-  color = color*(.72+.62*cellid(p*22))*(1+.12*sfbm(p*.2,4))
-  rough = .7
-  bump = .22*sfbm(p*.22,4)-.03*grain
+  grit = cellid(p*4.8+.3*sfbm(p*2.5,2))
+  speck = .84+.32*grit+.20*step(.91,cellid(p*9.5+4))-.18*step(.91,cellid(p*8.3+9))
+  color = color*(.78+.48*cellid(p*22))*speck*(1+.14*sfbm(p*.06,4)+.10*sfbm(p*.45,4)+.08*sfbm(p*2.0,3))
+  rough = clamp(.68+.18*sfbm(p*2.4,3)-.12*step(.88,grit),.48,.90)
+  bump = .20*sfbm(p*.24,4)+.085*sfbm(p*1.4,3)+.04*sfbm(p*6.5,2)-.03*grain
 
 // Loose crystals: dull in the mass, with facets that flash.
 mat snow color=rgb(.86,.88,.90)

@@ -912,6 +912,17 @@ mod tests {
         let coated = |src: &str| scene(src).items.iter().any(|i| i.materials[0].drives(Slot::Coat));
         assert!(coated("boulder 20 rockface wet") && !coated("boulder 20 rockface wet 30"));
         assert!(coated("boulder 20 clay wet 1"));
+        // Rocks are dry by default, accept named stone varieties, and stones
+        // honour custom materials and colours.
+        assert!(!coated("rock 20"));
+        assert!(!coated("rock 20 basalt") && !coated("rock 20 granite") && !coated("rock 20 slate"));
+        assert!(!coated("rock 20 limestone") && !coated("rock 20 sandstone"));
+        assert!(coated("rock 20 wet"));
+        let basalt_s = scene("stones basalt");
+        assert!(basalt_s.items.iter().all(|i| i.materials[0].name == "_pbasalt"));
+        let glass_s = scene("stones glass");
+        assert!(glass_s.items.iter().all(|i| i.materials[0].name == "glass"));
+        assert_eq!(Film::compile("stones red\nvoid").unwrap().proofread(), []);
     }
 
     #[test]

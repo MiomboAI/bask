@@ -284,12 +284,75 @@ impl Builder<'_> {
             return Ok(());
         }
         let soil = Soil::of(&vistas, now.view);
+        let mut feet: Vec<land::Footprint> = vec![];
+        // Collect grounded stones and trunks already placed on soft ground so
+        // loose sand and snow can settle or drift around their bases.
+        if soil.land.is_some_and(|(l, _)| l.soft().is_some()) {
+            for p in &g.pieces {
+                let b = p.shape.bounds().transformed(&p.xf);
+                let sz = b.size();
+                let r = 0.25 * (sz.x + sz.z);
+                if sz.y < 16.0 || r < 14.0 || r > 320.0 {
+                    continue;
+                }
+                let mid = b.center();
+                if now.view.distance(mid) > 6500.0 {
+                    continue;
+                }
+                let gy = soil.lie(mid.x, mid.z, 0.0).0;
+                if b.lo.y <= gy + 18.0 && b.hi.y >= gy - 4.0 {
+                    // For tall trunks measure collar girth near the ground rather than crown spread.
+                    let rad = if sz.y >= 120.0 {
+                        p.shape
+                            .mesh
+                            .p
+                            .iter()
+                            .map(|&q| p.xf.point(q))
+                            .filter(|q| q.y >= gy - 5.0 && q.y <= gy + 55.0)
+                            .map(|q| (q.x - mid.x).hypot(q.z - mid.z))
+                            .fold(0.0f32, f32::max)
+                            .clamp(9.0, r)
+                    } else {
+                        r
+                    };
+                    feet.push(land::Footprint { x: mid.x, z: mid.z, r: rad, tall: sz.y, seed: p.id as u32 });
+                }
+            }
+        }
+        // Raise sown crops, water, and falling things first so individual nearby
+        // sown trunks and boulders also mould soft snow or sand terrain.
+        let mut lands = vec![];
         for v in &vistas {
+            if matches!(v.wish, Wish::Land(_)) {
+                lands.push(v);
+                continue;
+            }
             let mut raise = |b: &mut Self| match &v.wish {
-                Wish::Land(l) => b.raise_land(l, v, &soil.end, now.view).map(|p| g.pieces.push(p)),
+                Wish::Land(_) => Ok(()),
                 Wish::Sea(s) => b.raise_sea(s, v, &soil, now).map(|p| g.pieces.extend(p)),
-                Wish::Sown(s) => b.in_full(|b| b.raise_sown(s, v, &soil, now, g)),
+                Wish::Sown(s) => b.in_full(|b| b.raise_sown(s, v, &soil, now, g, &mut feet)),
                 Wish::Falling(f) => b.in_full(|b| b.raise_falling(f, v, &soil, now, g)),
+            };
+            match &v.by {
+                Some((name, at)) => self.on_behalf(name, *at, raise)?,
+                None => raise(self)?,
+            }
+        }
+        if feet.len() > 96 {
+            let eye = now.view.middle();
+            feet.sort_by(|a, b| {
+                let da = (a.x - eye.x).hypot(a.z - eye.z);
+                let db = (b.x - eye.x).hypot(b.z - eye.z);
+                da.total_cmp(&db)
+            });
+            feet.truncate(96);
+        }
+        let wd = now.wind.dir;
+        let wind = [wd.x, wd.z];
+        for v in lands {
+            let mut raise = |b: &mut Self| match &v.wish {
+                Wish::Land(l) => b.raise_land(l, v, &soil.end, now.view, &feet, wind).map(|p| g.pieces.push(p)),
+                _ => Ok(()),
             };
             match &v.by {
                 Some((name, at)) => self.on_behalf(name, *at, raise)?,
