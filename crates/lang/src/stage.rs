@@ -151,6 +151,9 @@ impl Builder<'_> {
                 match (v.unit(), v.num()) {
                     (Unit::Kelvin, Some(k)) => o.tint = Some(white(k)),
                     (Unit::Angle, Some(_)) => return err(a.span, "where a light stands is said by a word in front of the number: light around 45 up 30"),
+                    (Unit::Length | Unit::Time | Unit::FStop | Unit::Clock | Unit::Rate, Some(_)) => {
+                        return err(a.span, format!("light takes stops (-1) or a temperature (3200K), not {}", a.e));
+                    }
                     (_, Some(_)) if strong => return err(a.span, "light takes one strength in stops; a place is x,y,z"),
                     (_, Some(s)) => {
                         sizes::check("light", &[s], Measure::STOPS, None, a.span, false)?;

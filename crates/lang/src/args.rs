@@ -662,7 +662,10 @@ impl Builder<'_> {
             return Ok(true);
         }
         let mut open = l.want.iter().filter(|p| p.1.is_open() && !g.vals.contains_key(&p.0));
-        if let Some((name, _)) = open.clone().find(|p| p.1.suits(&v)) {
+        if let Some((name, kind)) = open.clone().find(|p| p.1.suits(&v)) {
+            if matches!(kind, Want::Size(_)) && is_odd(e, Unit::Length) {
+                return err(*at, format!("{} takes lengths, not {e}", l.head));
+            }
             l.said.push(name);
             g.put(name, v, from);
             return Ok(true);
@@ -678,6 +681,9 @@ impl Builder<'_> {
         }
         // `box 3 2 1` is `box 3,2,1`.
         if let Some(kind @ Want::Size(most)) = l.wants("size") {
+            if is_odd(e, Unit::Length) {
+                return err(*at, format!("{} takes lengths, not {e}", l.head));
+            }
             let said = g.vals.get("size").map_or(vec![], Val::parts);
             let all = [said, v.parts()].concat();
             if all.len() > most {
@@ -783,7 +789,7 @@ fn give(g: &mut Got, (name, kind): &(String, Want), v: Val, o: Origin) -> Result
 }
 
 /// Is a number in it written with a unit other than this one?
-fn is_odd(e: &Expr, unit: Unit) -> bool {
+pub(crate) fn is_odd(e: &Expr, unit: Unit) -> bool {
     match e {
         Expr::Num(_, u) => *u != Unit::None && *u != unit,
         Expr::Tuple(v) => v.iter().any(|e| is_odd(e, unit)),
@@ -967,6 +973,28 @@ mod tests {
             assert!(told.len() == 1 && told[0].contains(answer), "{words}: {told:?}");
         }
         assert!(faults("mug turn 30deg tall 12cm scale 90% at 3cm,-20mm").is_empty());
+    }
+
+    #[test]
+    fn a_bare_number_with_a_unit_that_does_not_fit_is_told() {
+        for (line, answer) in [
+            ("ball 3s", "is a length, not 3s"),
+            ("box 3s,2,2", "box takes lengths, not 3s,2,2"),
+            ("cyl 3 20deg", "is a length, not 20deg"),
+            ("candle h 3s", "h is a length, not 3s"),
+            ("sun 7s", "a time of day: sun 30, sun 17:30, not 7s"),
+            ("sun f1.4", "not f1.4"),
+            ("sun up 20cm", "up takes degrees, not 20cm"),
+            ("haze 40s", "how far one can see: haze 80m, not 40s"),
+            ("wind 3cm left", "wind 3, not 3cm"),
+            ("light 85mm left", "light takes stops (-1) or a temperature (3200K), not"),
+        ] {
+            let told = faults(line);
+            assert!(told.len() == 1 && told[0].contains(answer), "{line}: {told:?}");
+        }
+        for fine in ["ball 30mm", "box 3cm,2,20mm", "sun 30deg left", "sun 17:30", "sun up 20 around -30deg", "haze 2km", "wind 3 left", "light 3200K left", "light -1 left"] {
+            assert!(faults(fine).is_empty(), "{fine}: {:?}", faults(fine));
+        }
     }
 
     #[test]

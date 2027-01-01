@@ -27,6 +27,11 @@ pub enum Unit {
 }
 
 impl Unit {
+    /// Can a length be told in it? Shares are of something else that is long.
+    pub(crate) fn is_long(self) -> bool {
+        matches!(self, Unit::None | Unit::Length | Unit::Percent)
+    }
+
     /// How one writes `v` of it, given in base units.
     fn written(self, v: f32) -> String {
         // Units that are a fraction of the base one leave dust behind.

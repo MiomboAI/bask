@@ -1,7 +1,7 @@
 //! Weather: what the `sun`, `moon`, `sky`, `haze` and `wind` statements add
 //! up to.
 
-use crate::args::Cursor;
+use crate::args::{is_odd, Cursor};
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, Result};
@@ -94,6 +94,14 @@ impl Builder<'_> {
                     Expr::Name(w) => w.as_str(),
                     e => {
                         let v = self.env.value(e, a.span)?;
+                        let (unit, takes) = match head {
+                            "sun" | "moon" => (Unit::Angle, "its height in degrees or a time of day: sun 30, sun 17:30"),
+                            "haze" => (Unit::Length, "how far one can see: haze 80m"),
+                            _ => (Unit::None, "how milky it is: sky 3"),
+                        };
+                        if is_odd(e, unit) && !(unit == Unit::Angle && v.unit() == Unit::Clock) {
+                            return err(a.span, format!("{head} takes {takes}, not {e}"));
+                        }
                         match (head, v.unit(), v.num()) {
                             ("sun" | "moon", Unit::Clock, Some(h)) => {
                                 // Up from 6 to 18:30, crossing from right to left.
@@ -119,6 +127,9 @@ impl Builder<'_> {
                     }
                 };
                 if let ("sun" | "moon", "up" | "around") = (head, word) {
+                    if let Some(e) = args.peek().filter(|e| is_odd(e, Unit::Angle)) {
+                        return err(a.span, format!("{word} takes degrees, not {e}"));
+                    }
                     let v = args.numbers(self, word, a.span)?[0];
                     if word == "up" {
                         sizes::check(word, &[v], UP, None, a.span, false)?;
@@ -192,6 +203,7 @@ impl Builder<'_> {
                         Some(k) => wind.speed = Some(k.1),
                         None => return err(a.span, format!("wind takes a speed in m/s or one of {}, and the side it comes from", WINDS.iter().map(|k| k.0).collect::<Vec<_>>().join(" "))),
                     },
+                    e if is_odd(e, Unit::None) => return err(a.span, format!("wind takes a speed in m/s, a number alone: wind 3, not {e}")),
                     e => match self.env.value(e, a.span)?.num() {
                         Some(v) => {
                             sizes::check("wind", &[v], SPEED, None, a.span, false)?;

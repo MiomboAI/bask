@@ -3,7 +3,7 @@
 //! way gives way instead: a cup of any size is a cup.
 
 use crate::args::Got;
-use crate::ast::{Param, Span};
+use crate::ast::{Expr, Param, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, Result};
 use crate::eval::Voice;
@@ -103,8 +103,15 @@ impl Got {
     /// Refuse what `name` cannot be. `usual` is what it is when nobody says
     /// anything.
     pub(crate) fn check(&self, name: &str, m: Measure, usual: Option<String>) -> Result<()> {
-        match (self.vals.get(name).and_then(|v| v.nums()), self.origins.get(name)) {
-            (Some(v), Some(o)) => check(name, &v, m, usual, o.at, o.timed),
+        let given = self.vals.get(name);
+        match (given.and_then(|v| v.nums()), self.origins.get(name)) {
+            (Some(v), Some(o)) => {
+                let unit = given.map_or(Unit::None, Val::unit);
+                if !o.timed && matches!(m, Measure::Length | Measure::Place) && !unit.is_long() {
+                    return err(o.at, format!("{name} is a length, not {}", Expr::Num(v[0], unit)));
+                }
+                check(name, &v, m, usual, o.at, o.timed)
+            }
             _ => Ok(()),
         }
     }
