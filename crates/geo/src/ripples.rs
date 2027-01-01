@@ -11,6 +11,7 @@
 
 use crate::waves::{Waves, Weather};
 use em_base::hash::Rng;
+use em_base::power::power;
 use em_base::{Fx8, V3x8};
 use std::f32::consts::{PI, TAU};
 
@@ -260,7 +261,7 @@ impl Ripples {
         let mut band_delta = [0.0f32; BANDS];
         let mut spec_sum = 0.0f32;
         for b in 0..BANDS {
-            let hi = LONGEST_CM * ratio.powi(b as i32);
+            let hi = LONGEST_CM * power(ratio, b as i32);
             let lo = hi * ratio;
             let (mut sum_b, mut sum_d) = (0.0f32, 0.0f32);
             const SUB: usize = 8;
@@ -284,7 +285,7 @@ impl Ripples {
         }
         let mut mesh_band = [0.0f32; BANDS];
         for b in 0..BANDS {
-            let hi = LONGEST_CM * ratio.powi(b as i32);
+            let hi = LONGEST_CM * power(ratio, b as i32);
             let lo = hi * ratio;
             mesh_band[b] = waves.mesh_slope_band(lo, hi) * gerstner;
         }
@@ -307,7 +308,7 @@ impl Ripples {
 
         let mut wavelets = Vec::with_capacity(BANDS * PER_BAND);
         for b in 0..BANDS {
-            let hi = LONGEST_CM * ratio.powi(b as i32);
+            let hi = LONGEST_CM * power(ratio, b as i32);
             let lo = hi * ratio;
             let target_b = (band_spec[b] * scale).max(mesh_band[b]);
             if target_b <= 1e-8 {

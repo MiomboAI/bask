@@ -1,6 +1,6 @@
 # Bask
 
-> A renderer and a small language for realistic pictures and short films with sound, written in Rust on the standard library alone. A film is a text file of a few dozen to a few hundred tokens. It needs no GPU, no Blender and no model weights; ffmpeg packs the finished film. It is good at water, sky, woods, lamps, glass, candles and rooms. There are no people, no animals but fireflies, and a car and a ship only to be seen from afar.
+> A pure Rust, low-footprint, highly performant rendering engine for photorealistic images and videos, designed to work with modest open-weight LLMs. Make videos, including the sound, with pure code: a film is a text file of a few dozen to a few hundred tokens. It needs no GPU, no Blender and no AI video model; ffmpeg packs the finished film. It is good at water, sky, woods, lamps, glass, candles and rooms. There are no people, no animals but fireflies, and a car and a ship only to be seen from afar.
 
 Install the one program, `em`: `curl -fsSL https://raw.githubusercontent.com/MiomboAI/bask/main/install.sh | sh`, on Windows `irm https://raw.githubusercontent.com/MiomboAI/bask/main/install.ps1 | iex`. Where there is no ready-built one yet the same line builds it, if Rust is there. If `em` is not found afterwards, call it as `~/.local/bin/em`. It explains itself: `em card` is the language on one page, `em help` lists the commands.
 

@@ -1,7 +1,9 @@
 //! Land to the horizon and what grows on it.
 
-use em_base::v3;
+use em_base::{v3, Fx8, V3x8};
 use em_field::{at_point, Input};
+use em_geo::ripples::RippleAt;
+use em_geo::Mesh;
 use em_lang::{Cache, Film};
 use em_scene::{Env, Scene, Slot};
 
@@ -140,9 +142,24 @@ fn the_sea_moves_with_the_clock_and_floats_things() {
     assert!(ball.xf[0].o.y.abs() < 1.0, "{:?}", ball.xf[0].o);
 }
 
+/// How far apart the points of a net are about each of them, seen from above.
+fn gaps(mesh: &Mesh) -> Vec<f32> {
+    let (mut sum, mut count) = (vec![0.0; mesh.p.len()], vec![0.0; mesh.p.len()]);
+    for &[a, b, c] in &mesh.tri {
+        for (i, j) in [(a, b), (b, c), (c, a)].map(|(i, j)| (i as usize, j as usize)) {
+            let e = mesh.p[j] - mesh.p[i];
+            for k in [i, j] {
+                sum[k] += e.x.hypot(e.z);
+                count[k] += 1.0;
+            }
+        }
+    }
+    sum.iter().zip(&count).map(|(s, n)| s / f32::max(*n, 1.0)).collect()
+}
+
 #[test]
 fn water_is_as_steep_as_measured_near_and_far() {
-    // Waves too short for the net are ripples of the material, and those too
+    // Waves too short for the net are the ripples of its water, and those too
     // short for a pixel are in its roughness. Cox and Munk measured the sum.
     let measured = 0.003 + 0.00512 * 7.0;
     let eye = v3(0.0, 190.0, 0.0);
@@ -158,6 +175,8 @@ fn water_is_as_steep_as_measured_near_and_far() {
             let there = |i: &usize| (near..1.5 * near).contains(&(mesh.p[*i] - eye).len()) && -mesh.p[*i].z > 3.2 * mesh.p[*i].x.abs();
             let all: Vec<usize> = (0..mesh.p.len()).filter(there).collect();
             let some: Vec<usize> = all.iter().copied().step_by(all.len() / 2000 + 1).collect();
+            let gaps = gaps(mesh);
+            let ripples = skin.ripples.as_ref().expect("the ripples of open water");
             let got = skin.program.eval(some.len(), |input, k| {
                 let (p, n, uv) = (mesh.p[some[k]], mesh.n[some[k]], mesh.uv[some[k]]);
                 match input {
@@ -173,9 +192,22 @@ fn water_is_as_steep_as_measured_near_and_far() {
             });
             let slot = |s: Slot, k: usize| skin.slots.iter().position(|&o| o == s).map_or(0.0, |o| got[o][k]);
             for (k, &i) in some.iter().enumerate() {
-                let (n, up) = (mesh.n[i], v3(slot(Slot::ReliefX, k), slot(Slot::ReliefY, k), slot(Slot::ReliefZ, k)));
+                let (p, n, way) = (mesh.p[i], mesh.n[i], mesh.p[i] - eye);
+                let (off, flat) = (way.len(), way.x.hypot(way.z));
+                // Half a pixel in a picture 1000 wide, drawn out along the view.
+                let foot = 0.36e-3 * off;
+                let at = RippleAt {
+                    p: V3x8::splat(p),
+                    n: V3x8::splat(n),
+                    uv: mesh.uv[i].map(Fx8::splat),
+                    gap: Fx8::splat(gaps[i]),
+                    foot: [foot, foot / (way.y.abs() / off).max(0.06)].map(Fx8::splat),
+                    view: [way.x / flat, way.z / flat].map(Fx8::splat),
+                };
+                let fine = ripples.eval8(&at, Fx8::splat(t));
+                let up = v3(slot(Slot::ReliefX, k), slot(Slot::ReliefY, k), slot(Slot::ReliefZ, k)) + fine.grad.lane(0);
                 let n = (n - (up - n * up.dot(n))).norm();
-                sum += 1.0 / (n.y * n.y) - 1.0 + slot(Slot::Rough, k).powi(4);
+                sum += 1.0 / (n.y * n.y) - 1.0 + slot(Slot::Rough, k).powi(4) + fine.lost().to_array()[0];
                 struck += mesh.uv[i][1].powi(2);
             }
             count += some.len();

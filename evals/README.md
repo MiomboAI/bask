@@ -253,7 +253,7 @@ shots, a move of the camera, and lettering.
 
 1. Take an agent that has never worked with Bask: a fresh session without
    memory, on a machine without a copy of this repository.
-2. Give it the text at the top of the project's [README](../README.md), from "Make
+2. Give it the text for agents in [docs/START.md](../docs/START.md), from "Make
    a short, realistic film with Bask" on, with the brief in place of "say
    here what you want to see". Nothing else, and no help on the way.
 3. When it says that it is done, note:

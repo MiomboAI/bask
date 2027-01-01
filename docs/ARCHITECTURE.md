@@ -833,7 +833,7 @@ those in the table of `commands`. `reader` reads JSON from others.
   fast-forwards `main`. `tools/test` runs all tests side by side. To squash first,
   `git reset --soft $(git merge-base main HEAD)`: `main` itself may have moved on, and
   a tree committed on top of it would undo what others have landed.
-- A release is a tag on `main`: `git tag -a v0.2.0 -m "What is new"` with the
+- A release is a tag on `main`: `git tag -a v0.3.0 -m "What is new"` with the
   version of `Cargo.toml`, and pushed. `.github/workflows/release.yml` builds `em`
   for four systems, tries each on its own (`tools/try`), publishes them with their
   checksums and the message of the tag, and installs them from there with `install.sh`

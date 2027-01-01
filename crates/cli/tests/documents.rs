@@ -7,8 +7,10 @@ mod program;
 use program::said as em;
 use std::path::Path;
 
-const DOCUMENTS: [(&str, &str); 4] = [
+const DOCUMENTS: [(&str, &str); 6] = [
     ("README.md", include_str!("../../../README.md")),
+    ("docs/START.md", include_str!("../../../docs/START.md")),
+    ("docs/HOW.md", include_str!("../../../docs/HOW.md")),
     ("docs/LANGUAGE.md", include_str!("../../../docs/LANGUAGE.md")),
     ("skills/bask/SKILL.md", include_str!("../../../skills/bask/SKILL.md")),
     ("llms.txt", include_str!("../../../llms.txt")),
