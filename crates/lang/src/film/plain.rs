@@ -72,6 +72,60 @@ impl Film {
         })
     }
 
+    /// A stage for a quick sketch, keeping shapes only as fine as the sketch can show.
+    /// After a first coarse layout tells where the camera stands, only what lies close
+    /// enough to need finer geometry is built again.
+    pub fn stage_for_sketch<S: Fn(&Aabb) -> f32>(
+        &self,
+        shot: usize,
+        mut cache: Cache,
+        sees: impl Fn(&[Camera]) -> S,
+    ) -> Fallible<Stage<'_>> {
+        cache.new_shot();
+        cache.grain = Grain::rough_for_sketch();
+        let (mut b, m) = lay_out(self, shot, &mut cache, self.shots[shot].start);
+        checked(&mut b)?;
+        let (physics, laid) = if m.all.sims.iter().all(Order::rests) {
+            let laid = Laid {
+                moment: m,
+                env: std::mem::take(&mut b.env),
+                standing: std::mem::take(&mut b.standing),
+                things: b.things,
+                rounds: b.rounds,
+                refused: b.refused,
+                busy: std::mem::take(&mut b.busy),
+                flies: b.flies,
+            };
+            (Physics::default(), Some(laid))
+        } else {
+            let risen = m.all.sims.iter().all(|o| o.rests() || o.rises());
+            let first = std::mem::replace(&mut cache.grain, if risen { Grain::rough_for_sketch() } else { Grain::default() });
+            cache.new_shot();
+            cache.bakes.care = Care::Glance;
+            let played = rehearse(self, shot, &mut cache);
+            cache.bakes.care = Care::Film;
+            let (physics, laid) = played?;
+            cache.grain = first;
+            if risen {
+                (physics, Some(laid))
+            } else {
+                cache.new_shot();
+                (physics, None)
+            }
+        };
+        let mut stage = self.set_up(shot, physics, cache, laid)?;
+        let sees = sees(&stage.views);
+        if let Some(cam) = stage.views.first() {
+            let ahead = cam.xf[0].o - cam.xf[0].z * AHEAD;
+            stage.cache.grain.point = TOLD * sees(&Aabb::new(ahead, ahead)) / AHEAD;
+        }
+        if stage.cache.grain.suit(sees) {
+            stage.cache.new_shot();
+            stage = self.set_up(shot, stage.physics, stage.cache, None)?;
+        }
+        Ok(stage)
+    }
+
     /// What `make` makes of a shot, twice if need be: at first only to know what there is.
     fn coarsely<S: Fn(&Aabb) -> f32>(
         &self,
@@ -243,5 +297,32 @@ mod tests {
         assert_eq!(count(&format!("{floor}\npanel 60,40 nits 900 hidden at 0,250,300\nball 20")), 2);
         // Not so what is no wider than a table, or what has hardly room for the rest.
         assert_eq!((count("box 150,4,90\nball 2 on box"), count(&format!("{floor}\nbox 400,90,50 on box"))), (2, 2));
+    }
+
+    /// A sketch stage keeps close things fine and leaves distant ones coarse, without
+    /// changing what the camera sees.
+    #[test]
+    fn sketch_stage_keeps_foreground_fine_and_coarsens_far() {
+        let film = Film::compile("void\nball 20 at 0,0,0\nball 20 at 0,0,-600\nshot 1s 50mm still from 0,30,100 to 0,20,0\n").unwrap();
+        let full = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+        let mut cache = Cache::default();
+        cache.coarse = true;
+        let mut stage = film
+            .stage_for_sketch(0, cache, |cams| {
+                let cam = cams[0].clone();
+                let half = cam.half_width();
+                let eye = cam.xf[0].o;
+                move |b: &Aabb| {
+                    let far = (b.center() - eye).len().max(1.0);
+                    0.25 * 2.0 * half / 640.0 * far
+                }
+            })
+            .unwrap();
+        let sketch = stage.scene(0).unwrap();
+        assert_eq!(sketch.items.len(), full.items.len());
+        let tris: Vec<usize> = sketch.items.iter().map(|i| i.shape.mesh.tri.len()).collect();
+        let full_tris: Vec<usize> = full.items.iter().map(|i| i.shape.mesh.tri.len()).collect();
+        // Close ball stays much finer than the far one, and both are coarser than movie quality.
+        assert!(tris[0] > tris[1] * 2 && tris[0] < full_tris[0], "{tris:?} vs {full_tris:?}");
     }
 }

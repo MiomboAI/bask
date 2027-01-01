@@ -31,7 +31,7 @@ use crate::worked::WORKS;
 use em_base::{hash, v3, Aabb, V3};
 use em_field::Input;
 use em_geo::Shape;
-use em_scene::{Cue, Env, Flight, Item, Look, Scene, Sky, Stir, Title};
+use em_scene::{Camera, Cue, Env, Flight, Item, Look, Scene, Sky, Stir, Title};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -548,11 +548,11 @@ impl Film {
             b.env.clock.t = start + t;
             path.push((t, rehung(&mut b, &rig, &camera, &m.names).map_err(|e| vec![e])?));
         }
-        let views = path.iter().step_by(4).map(|(t, r)| r.camera(*t, r, *t, [V3::ZERO; 2])).collect();
+        let views: Vec<Camera> = path.iter().step_by(4).map(|(t, r)| r.camera(*t, r, *t, [V3::ZERO; 2])).collect();
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect, haze.as_ref(), b.cache.grain.point);
         let real = b.cache.coarse;
         let check = b.cache.check && !self.shots[shot].flies();
-        let place = set.map(|set| Vantage { center, room, reach, views, real, check }.divide(set, sky, &lamps));
+        let place = set.map(|set| Vantage { center, room, reach, views: views.clone(), real, check }.divide(set, sky, &lamps));
         // While light is on its way, no leaf gets anywhere: there is no wind.
         let windy = place.is_none() && !self.shots[shot].flies();
         let breeze = windy.then(|| b.wind(&m.air).unwrap_or_default());
@@ -564,7 +564,7 @@ impl Film {
         let acts = if has_sims { OnceCell::new() } else { OnceCell::from(vec![]) };
         let shared = m.shared;
         let (first, silent) = (m.names, m.silent);
-        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, breeze, physics, has_sims, acts, place, subject, fits, script, shared, first, titled })
+        Ok(Stage { film: self, shot, written, air, silent, cache, rig, views, camera, viewpoint, breeze, physics, has_sims, acts, place, subject, fits, script, shared, first, titled })
     }
 }
 
@@ -715,6 +715,8 @@ pub struct Stage<'a> {
     /// What the place sounds like when nothing happens.
     air: Vec<Cue>,
     rig: Rig,
+    /// Camera poses at the start, middle and end of the shot.
+    views: Vec<Camera>,
     /// The camera statement, if what it says changes during the shot, and the
     /// extent of everything it could show.
     camera: Option<(Cmd, Aabb)>,

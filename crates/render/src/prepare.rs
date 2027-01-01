@@ -54,6 +54,7 @@ pub struct ShotCache {
 /// A sky, and the maps that have been made of it: a full one and a rough one.
 struct Solved {
     of: Sky,
+    rough: bool,
     dome: Arc<Dome>,
     maps: [Option<Arc<EnvMap>>; 2],
 }
@@ -295,10 +296,14 @@ impl ShotCache {
                 let still = Sky { drift: V3::ZERO, ..s.clone() };
                 let prev = self.sky.take();
                 let solved = match prev {
-                    Some(k) if k.of == still => k,
+                    Some(k) if k.of == still && (roughly || !k.rough) => k,
                     prev => {
-                        let dome = Arc::new(Dome::from_previous(&still, prev.as_ref().map(|k| &*k.dome)));
-                        Solved { dome, of: still, maps: [None, None] }
+                        let dome = Arc::new(if roughly {
+                            Dome::rough(&still)
+                        } else {
+                            Dome::from_previous(&still, prev.as_ref().filter(|k| !k.rough).map(|k| &*k.dome))
+                        });
+                        Solved { dome, of: still, rough: roughly, maps: [None, None] }
                     }
                 };
                 let Solved { dome, maps, .. } = self.sky.insert(solved);
@@ -321,5 +326,25 @@ impl ShotCache {
                 self.backdrop.as_ref().unwrap().1.clone()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::v3;
+
+    #[test]
+    fn rough_sky_upgrades_when_full_is_asked() {
+        let env = Env::Sky(Sky { sun: v3(0.5, 0.5, -0.7).norm(), ..Sky::default() });
+        let mut cache = ShotCache::default();
+        let rough = cache.surroundings(&env, true);
+        assert!(cache.sky.as_ref().is_some_and(|s| s.rough));
+        let full = cache.environment(&env);
+        assert!(cache.sky.as_ref().is_some_and(|s| !s.rough));
+        assert!(!Arc::ptr_eq(rough.sky.as_ref().unwrap(), full.sky.as_ref().unwrap()));
+        // A later rough request reuses the full dome without rebuilding.
+        let again = cache.surroundings(&env, true);
+        assert!(Arc::ptr_eq(full.sky.as_ref().unwrap(), again.sky.as_ref().unwrap()));
     }
 }

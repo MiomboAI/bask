@@ -15,6 +15,7 @@ use super::matter::{moment_aerosol, moment_molecules, Light, Medium, Sunlight, G
 use super::ring::{cell, Place, AROUND};
 use em_base::{par, Fx8, LANES};
 use std::f32::consts::{FRAC_PI_2, PI};
+use std::sync::OnceLock;
 
 /// Harmonics in each direction. Those of haze beyond them are light that goes on
 /// nearly straight.
@@ -34,11 +35,15 @@ const AZ: usize = 13;
 /// Columns, and how much higher and lower than for the eye the sun stands in the
 /// outermost of them, radians.
 const COLUMNS: usize = 9;
+const ROUGH_COLUMNS: usize = 3;
 const APART: f32 = 0.14;
 
 /// Rounds of scattering at most, and the change at which it is enough.
 const ROUNDS: usize = 60;
 const STILL: f32 = 5e-4;
+const ROUGH_MODES: usize = 6;
+const ROUGH_ROUNDS: usize = 24;
+const ROUGH_STILL: f32 = 5e-3;
 /// What nobody would see of a harmonic, against the first of all.
 const LITTLE: f32 = 1e-5;
 
@@ -139,6 +144,12 @@ impl Order {
     }
 }
 
+/// Harmonics for every order, built once since they depend only on the quadrature.
+fn orders() -> &'static [Order] {
+    static ORDERS: OnceLock<Vec<Order>> = OnceLock::new();
+    ORDERS.get_or_init(|| (0..MODES).map(Order::new).collect())
+}
+
 /// The parts of a column that are the same wherever the sun stands.
 struct Shaft {
     /// `legs[k][i]` lies between the heights `k` and `k + 1`.
@@ -150,7 +161,6 @@ struct Shaft {
     /// an order. For all but the first three only haze does that, and it lies low.
     heights: [usize; MODES],
     ground: Light,
-    orders: Vec<Order>,
 }
 
 impl Shaft {
@@ -162,15 +172,20 @@ impl Shaft {
         let kept: Vec<[Light; MODES]> = matter.map(|m| std::array::from_fn(|l| (m.molecules * molecules[l] + m.aerosol * motes[l]) / m.lost)).collect();
         let last = |m: usize| kept.iter().rposition(|kept| kept[m..].iter().any(|kept| kept.most() > LITTLE));
         let heights = std::array::from_fn(|m| last(m).map_or(0, |k| k + 1));
-        Shaft { legs, kept, heights, ground: air.ground, orders: (0..MODES).map(Order::new).collect() }
+        Shaft { legs, kept, heights, ground: air.ground }
     }
 
     /// All rounds of scattering of the harmonics of order `m` with the sun at the
     /// cosine `mu`: how much of each harmonic is sent on at every height in the end,
     /// against what is lost there, and what the ground sends up. Changes that are less
     /// than `little` at every height do not count.
+    #[cfg(test)]
     fn solve(&self, sunlight: &[Light], mu: f32, m: usize, little: &[Light; LEVELS]) -> (Vec<[Light; MODES]>, Light) {
-        let (order, heights) = (&self.orders[m], self.heights[m]);
+        self.solve_to(sunlight, mu, m, little, ROUNDS, STILL)
+    }
+
+    fn solve_to(&self, sunlight: &[Light], mu: f32, m: usize, little: &[Light; LEVELS], rounds: usize, still_at: f32) -> (Vec<[Light; MODES]>, Light) {
+        let (order, heights) = (&orders()[m], self.heights[m]);
         let sun = harmonics(m, mu).map(|y| y * if m == 0 { 0.5 / PI } else { 1.0 / PI });
         let first: Vec<[Light; MODES]> = (0..heights).map(|k| std::array::from_fn(|l| sunlight[k] * self.kept[k][l] * sun[l])).collect();
         let mut there = vec![[Fx8::zero(); MODES]; heights];
@@ -178,7 +193,7 @@ impl Shaft {
         // What is seen looking up at every height, and what is sent on to those who
         // look down there.
         let (mut above, mut below) = ([[Fx8::zero(); HALF]; LEVELS], [[Fx8::zero(); HALF]; LEVELS]);
-        for _ in 0..ROUNDS {
+        for _ in 0..rounds {
             // Looking up, from the top down.
             let (mut seen, mut last) = ([Fx8::zero(); HALF], [Fx8::zero(); HALF]);
             for k in (0..heights).rev() {
@@ -212,7 +227,7 @@ impl Shaft {
                     let half = |from: usize| (from + 1..from + HALF / 2).fold(both[from] * sums[from], |s, i| both[i].mul_add(sums[i], s));
                     let now = half(0) + half(HALF / 2);
                     if l == m {
-                        still &= ((now - there[k][l]).abs().le(now.abs() * STILL + little[k])).all();
+                        still &= ((now - there[k][l]).abs().le(now.abs() * still_at + little[k])).all();
                     }
                     there[k][l] = now;
                 }
@@ -271,16 +286,22 @@ struct Column {
 }
 
 impl Column {
+    #[cfg(test)]
     fn new(shaft: &Shaft, sun: &Sunlight, mu: f32) -> Column {
+        Column::build(shaft, sun, mu, MODES, ROUNDS, STILL)
+    }
+
+    fn build(shaft: &Shaft, sun: &Sunlight, mu: f32, modes: usize, rounds: usize, still_at: f32) -> Column {
         let sunlight: Vec<Light> = (0..LEVELS).map(|k| sun.at(height(k), mu)).collect();
-        let (first, ground) = shaft.solve(&sunlight, mu, 0, &[Fx8::splat(1e-12); LEVELS]);
+        let (first, ground) = shaft.solve_to(&sunlight, mu, 0, &[Fx8::splat(1e-12); LEVELS], rounds, still_at);
         let little = std::array::from_fn(|k| first[k][0] * LITTLE + 1e-12);
-        let sent: Vec<_> = std::iter::once(first).chain((1..MODES).map(|m| shaft.solve(&sunlight, mu, m, &little).0)).collect();
+        let sent: Vec<_> = std::iter::once(first).chain((1..modes).map(|m| shaft.solve_to(&sunlight, mu, m, &little, rounds, still_at).0)).collect();
         let mut again = Vec::with_capacity(place(LEVELS, LEVEL));
+        let orders = orders();
         for k in 0..LEVELS {
             for e in if k < LOW { 0 } else { LEVEL }..EL {
                 let mut light = [Fx8::zero(); AZ];
-                for (m, (order, sent)) in shaft.orders.iter().zip(&sent).enumerate() {
+                for (m, (order, sent)) in orders.iter().zip(&sent).enumerate() {
                     let Some(sent) = sent.get(k) else { continue };
                     let sent = (m..MODES).fold(Fx8::zero(), |s, l| sent[l].mul_add(Fx8::splat(order.kept[l][e]), s));
                     let half = if m % 2 == 0 { 0..QUARTER } else { QUARTER..AZ };
@@ -312,8 +333,23 @@ impl Columns {
         let shaft = Shaft::new(air);
         let each = par::map(COLUMNS, |i| {
             let x = i as f32 / (COLUMNS - 1) as f32 * 2.0 - 1.0;
-            Column::new(&shaft, sunlight, (sun + APART * x * x.abs()).sin())
+            Column::build(&shaft, sunlight, (sun + APART * x * x.abs()).sin(), MODES, ROUNDS, STILL)
         });
+        Columns { each }
+    }
+
+    /// Fewer columns and harmonics for a quick sketch, solved on one thread.
+    /// Near or below the horizon brightness changes steeply with elevation, so
+    /// the full column spacing is kept there.
+    pub fn rough(air: &Medium, sunlight: &Sunlight, sun: f32) -> Columns {
+        let shaft = Shaft::new(air);
+        let count = if sun < 0.2 { COLUMNS } else { ROUGH_COLUMNS };
+        let each = (0..count)
+            .map(|i| {
+                let x = i as f32 / (count - 1) as f32 * 2.0 - 1.0;
+                Column::build(&shaft, sunlight, (sun + APART * x * x.abs()).sin(), ROUGH_MODES, ROUGH_ROUNDS, ROUGH_STILL)
+            })
+            .collect();
         Columns { each }
     }
 
@@ -321,8 +357,9 @@ impl Columns {
     /// eye: the number of the first, and how far on it is.
     #[inline(always)]
     fn between(&self, rise: Fx8) -> ([u32; LANES], Fx8) {
+        let n = self.each.len();
         let off = (rise * (1.0 / APART)).clamp(-1.0, 1.0);
-        cell((off.abs().sqrt().copysign(off) + 1.0) * (0.5 * (COLUMNS - 1) as f32), COLUMNS)
+        cell((off.abs().sqrt().copysign(off) + 1.0) * (0.5 * (n - 1) as f32), n)
     }
 
     /// What is sent on towards the eye at some place, against what is lost there, for

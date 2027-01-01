@@ -12,8 +12,10 @@ use crate::phrase::short;
 use crate::plain;
 use crate::report::complaints;
 use crate::source::Source;
-use em_base::{hash, png::Png};
+use em_base::{hash, png::Png, Aabb};
+use em_lang::grain::Grain;
 use em_lang::{Cache, Error, Film, Stage};
+use em_paint::View;
 use em_post::photo::{self, Remark};
 use em_post::{develop, last, meter, still, titles, to_bytes};
 use em_render::sketch::{sketch, Lack};
@@ -244,7 +246,23 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, Wrong> {
         let frames = film.frames(s);
         // Times are told as they are asked for.
         let from = if args.on("shot") { 0.0 } else { film.before(s) };
-        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
+        let mut stage = if quick {
+            let (w, h, part) = (size.0, size.1, &part);
+            film.stage_for_sketch(s, std::mem::take(&mut cache), move |cams| {
+                let views: Vec<View> = cams
+                    .iter()
+                    .map(|c| {
+                        let mut c = c.clone();
+                        go_near(&mut c, part);
+                        View::of(&c)
+                    })
+                    .collect();
+                move |b: &Aabb| views.iter().map(|v| v.leeway(b, w, h)).fold(f32::INFINITY, f32::min)
+            })
+            .map_err(|e| source.report(e))?
+        } else {
+            film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?
+        };
         // A card has nothing in it that was filmed.
         let filmed = !film.shots[s].card;
         let steady = {
@@ -289,6 +307,7 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, Wrong> {
             sheet.add(shown.rgb, moment);
         }
         cache = std::mem::take(&mut stage.cache);
+        cache.grain = Grain::default();
     }
     let out = args.get("o").expect("has a default");
     sheet.write(out)?;

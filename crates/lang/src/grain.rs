@@ -9,6 +9,9 @@ use std::collections::HashMap;
 /// Before anybody knows from where a thing is seen its surface may be this far from where it should be, cm: that tells how large
 /// it is, what stands on it, and where the camera goes.
 const ROUGH: f32 = 0.2;
+/// Coarser initial leeway for a quick sketch so out-of-frame scenery stays light while
+/// everything inside the frame refines to sub-pixel accuracy on the second pass.
+const ROUGH_SKETCH: f32 = 1.0;
 
 /// How far from its place the surface of what is made may be. A film has no such leeway.
 #[derive(Clone, Default)]
@@ -46,6 +49,11 @@ impl Grain {
         Grain { usual: ROUGH, first: true, ..Grain::default() }
     }
 
+    /// For a quick sketch's first pass before the camera view refines what is in frame.
+    pub fn rough_for_sketch() -> Grain {
+        Grain { usual: ROUGH_SKETCH, first: true, ..Grain::default() }
+    }
+
     /// Whether surfaces may be made coarser than a film asks for.
     pub(crate) fn is_active(&self) -> bool {
         self.usual > 0.0
@@ -66,7 +74,7 @@ impl Grain {
 
     /// The statement `id` has made `all`.
     pub fn done(&mut self, id: u64, all: &Group) {
-        if self.coarse {
+        if self.first && self.coarse {
             // What falls comes to lie below where it was let go.
             let falls = !all.sims.is_empty();
             let mut pieces: Vec<(Aabb, f32)> = all.solids().map(|(p, xf)| (p.shape.bounds().transformed(&xf), xf.mean_scale())).collect();

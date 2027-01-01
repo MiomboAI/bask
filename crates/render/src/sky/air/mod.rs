@@ -27,6 +27,7 @@ use std::sync::{Arc, OnceLock};
 
 /// Elevations.
 const EL: usize = 128;
+const ROUGH_EL: usize = 32;
 /// Heights tabulated across the solar or lunar disc.
 const DISC_ROWS: usize = 33;
 /// Quadratic solar limb darkening at the eight wavelengths (425..690 nm), after
@@ -129,7 +130,9 @@ pub struct Air {
     pub direct: V3,
     /// Horizontal illuminance of the sky dome, lux.
     pub dome: V3,
-    /// Sky table stored as nine flat channels (`AZ * EL` each) for direct
+    /// Elevations in `sky` and `before`.
+    el: usize,
+    /// Sky table stored as nine flat channels (`AZ * el` each) for direct
     /// SIMD gathers in `sky8`.
     sky: Arc<[Vec<f32>; NUMBERS]>,
     /// The air before things, elevation by elevation. In most scenes few of them have
@@ -211,10 +214,21 @@ impl Air {
     /// Solve the clear air, reusing azimuth-invariant tables from `prev` when
     /// only the sun's horizontal direction changed.
     pub fn from_previous(sun: V3, power: V3, haze: f32, ground: V3, prev: Option<&Air>) -> Air {
+        Self::build(sun, power, haze, ground, prev, false)
+    }
+
+    /// A coarser sky table for a quick sketch, solved on one thread.
+    pub fn rough(sun: V3, power: V3, haze: f32, ground: V3) -> Air {
+        Self::build(sun, power, haze, ground, None, true)
+    }
+
+    fn build(sun: V3, power: V3, haze: f32, ground: V3, prev: Option<&Air>, roughly: bool) -> Air {
+        let el = if roughly { ROUGH_EL } else { EL };
         let h = (sun.x * sun.x + sun.z * sun.z).sqrt().max(1e-6);
         let ahead = (sun.x / h, sun.z / h);
         if let Some(p) = prev {
-            if p.sun.y.to_bits() == sun.y.to_bits()
+            if p.el == el
+                && p.sun.y.to_bits() == sun.y.to_bits()
                 && p.power == power
                 && p.haze.to_bits() == haze.to_bits()
                 && p.ground == ground
@@ -227,6 +241,7 @@ impl Air {
                     ground,
                     direct: p.direct,
                     dome: V3::ZERO,
+                    el,
                     sky: p.sky.clone(),
                     before: p.before.clone(),
                     day: p.day.clone(),
@@ -234,7 +249,7 @@ impl Air {
                 };
                 // Recompute the discrete spiral sum at the new azimuth so
                 // `dome` stays bit-identical to solving `Air` from scratch.
-                let n = 512;
+                let n = if roughly { 128 } else { 512 };
                 for k in (0..n).step_by(LANES) {
                     let d = V3x8::from_lanes(|l| spiral(k + l, 2 * n));
                     let light = out.sky8(d) * (d.y * (2.0 * PI / n as f32));
@@ -243,12 +258,17 @@ impl Air {
                 return out;
             }
         }
-        let day = Arc::new(Day::new(sun.y, haze, ground));
-        let mut flat = vec![Gathered::NONE; AZ * EL];
-        par::chunks_mut(&mut flat, AZ, |j, row| {
-            let light = Ring::new(&day, elevation(j)).sky();
+        let day = Arc::new(if roughly { Day::rough(sun.y, haze, ground) } else { Day::new(sun.y, haze, ground) });
+        let mut flat = vec![Gathered::NONE; AZ * el];
+        let fill = |j: usize, row: &mut [Gathered]| {
+            let light = Ring::new(&day, elevation(j, el)).sky();
             row.chunks_exact_mut(LANES).zip(all_around(&light, power)).for_each(|(to, light)| to.copy_from_slice(&light));
-        });
+        };
+        if roughly {
+            flat.chunks_mut(AZ).enumerate().for_each(|(j, row)| fill(j, row));
+        } else {
+            par::chunks_mut(&mut flat, AZ, fill);
+        }
         let sky = Arc::new(std::array::from_fn(|c| flat.iter().map(|g| g.0[c]).collect()));
         let mut out = Air {
             sun,
@@ -258,8 +278,9 @@ impl Air {
             ground,
             direct: V3::ZERO,
             dome: V3::ZERO,
+            el,
             sky,
-            before: Arc::new((0..EL).map(|_| OnceLock::new()).collect()),
+            before: Arc::new((0..el).map(|_| OnceLock::new()).collect()),
             day,
             clear: Arc::new(Medium::new(haze, ground, 0.0)),
         };
@@ -271,7 +292,7 @@ impl Air {
             let flat = 1.0 - 1.0 / (sun.y.max(0.0) * (sun.y.max(0.0) * 2364.0 + 146.0) + 5.65);
             out.direct = SunDisc::new(&out.clear, sun.y, power, angle, true, 1.0).disc_mean(sun.y, angle, flat);
         }
-        let n = 512;
+        let n = if roughly { 128 } else { 512 };
         for k in (0..n).step_by(LANES) {
             let d = V3x8::from_lanes(|l| spiral(k + l, 2 * n));
             let light = out.sky8(d) * (d.y * (2.0 * PI / n as f32));
@@ -288,7 +309,7 @@ impl Air {
         let (ahead, side) = (d.x * self.ahead.0 + d.z * self.ahead.1, d.x * self.ahead.1 - d.z * self.ahead.0);
         let az = side.abs().atan2(ahead) * (1.0 / PI);
         let el = d.y.asin() * (1.0 / FRAC_PI_2);
-        [cell(az * (AZ - 1) as f32, AZ), cell((el.abs().sqrt().copysign(el) + 1.0) * (0.5 * (EL - 1) as f32), EL)]
+        [cell(az * (AZ - 1) as f32, AZ), cell((el.abs().sqrt().copysign(el) + 1.0) * (0.5 * (self.el - 1) as f32), self.el)]
     }
 
     #[inline(always)]
@@ -300,7 +321,7 @@ impl Air {
             let i = x.clamp(0.0, (n - 2) as f32).floor();
             (i.to_int(), x - i)
         };
-        [one(az * (AZ - 1) as f32, AZ), one((el.abs().sqrt().copysign(el) + 1.0) * (0.5 * (EL - 1) as f32), EL)]
+        [one(az * (AZ - 1) as f32, AZ), one((el.abs().sqrt().copysign(el) + 1.0) * (0.5 * (self.el - 1) as f32), self.el)]
     }
 
     #[inline(always)]
@@ -308,18 +329,18 @@ impl Air {
         let (ahead, side) = (d.x * self.ahead.0 + d.z * self.ahead.1, d.x * self.ahead.1 - d.z * self.ahead.0);
         let az = side.abs().atan2(ahead) * (1.0 / PI);
         let el = d.y.clamp(-1.0, 1.0).asin() * (1.0 / FRAC_PI_2);
-        [cell1(az * (AZ - 1) as f32, AZ), cell1((el.abs().sqrt().copysign(el) + 1.0) * (0.5 * (EL - 1) as f32), EL)]
+        [cell1(az * (AZ - 1) as f32, AZ), cell1((el.abs().sqrt().copysign(el) + 1.0) * (0.5 * (self.el - 1) as f32), self.el)]
     }
 
     #[inline(always)]
-    fn elev1(dy: f32) -> (usize, f32) {
+    fn elev1(&self, dy: f32) -> (usize, f32) {
         let el = dy.clamp(-1.0, 1.0).asin() * (1.0 / FRAC_PI_2);
-        cell1((el.abs().sqrt().copysign(el) + 1.0) * (0.5 * (EL - 1) as f32), EL)
+        cell1((el.abs().sqrt().copysign(el) + 1.0) * (0.5 * (self.el - 1) as f32), self.el)
     }
 
     #[inline(always)]
     fn before_at(&self, y: usize) -> &Before {
-        self.before[y].get_or_init(|| Before::new(&Ring::new(&self.day, elevation(y)), self.power))
+        self.before[y].get_or_init(|| Before::new(&Ring::new(&self.day, elevation(y, self.el)), self.power))
     }
 
     /// Radiance of the clear sky in direction `d`, without the sun's disc.
@@ -366,7 +387,7 @@ impl Air {
     /// Share of light let through by `km` of air along `d`, independent of
     /// azimuth.
     pub fn pass(&self, d: V3, km: f32) -> V3 {
-        let (y, fy) = Air::elev1(d.y);
+        let (y, fy) = self.elev1(d.y);
         self.before_at(y).pass_at(km).mix(self.before_at(y + 1).pass_at(km), fy)
     }
 
@@ -425,9 +446,9 @@ impl Air {
     }
 }
 
-/// The `j`-th elevation of the tables, crowded at the horizon.
-fn elevation(j: usize) -> f32 {
-    let s = j as f32 / (EL - 1) as f32 * 2.0 - 1.0;
+/// The `j`-th elevation of a table of `el` rows, crowded at the horizon.
+fn elevation(j: usize, el: usize) -> f32 {
+    let s = j as f32 / (el - 1) as f32 * 2.0 - 1.0;
     s * s.abs() * FRAC_PI_2
 }
 
@@ -459,7 +480,7 @@ mod tests {
     fn every_ring_is_found_where_it_lies() {
         let (a, x) = (air(20.0, 1.0), 17);
         for j in [30, 62, 66, 100] {
-            let (e, turn) = (elevation(j), x as f32 / (AZ - 1) as f32 * PI);
+            let (e, turn) = (elevation(j, a.el), x as f32 / (AZ - 1) as f32 * PI);
             let (d, ring) = (v3(e.cos() * turn.cos(), e.sin(), e.cos() * turn.sin()), Ring::new(&a.day, e));
             let near = |got: V3, want: Gathered| {
                 let want = a.seen(want.parts().map(V3x8::splat), V3x8::splat(d)).lane(0);
@@ -678,6 +699,25 @@ mod tests {
             } else {
                 assert_eq!(g8.lane(l), V3::ZERO);
                 assert_eq!(p8.lane(l), V3::ONE);
+            }
+        }
+    }
+
+    /// The rough sky used for sketches stays close to the full one across day and twilight
+    /// while keeping a much smaller elevation table.
+    #[test]
+    fn rough_air_matches_full_air() {
+        for (el, haze) in [(-4.0f32, 1.2), (6.0, 1.5), (24.0, 1.0), (60.0, 2.5)] {
+            let e = el.to_radians();
+            let sun = v3(e.cos(), e.sin(), 0.0);
+            let full = Air::new(sun, V3::ONE, haze, V3::splat(0.3));
+            let rough = Air::rough(sun, V3::ONE, haze, V3::splat(0.3));
+            assert!(rough.el < full.el / 2);
+            assert_eq!(rough.direct, full.direct);
+            assert!((rough.dome - full.dome).len() < 0.05 * full.dome.len(), "el {el}: {:?} vs {:?}", rough.dome, full.dome);
+            for d in [V3::Y, v3(0.8, 0.2, 0.5).norm(), v3(-0.7, 0.15, 0.7).norm(), v3(0.3, -0.4, 0.8).norm()] {
+                let (got, want) = (rough.sky(d), full.sky(d));
+                assert!((got - want).len() < 0.06 * want.len().max(1e-3), "el {el} {d:?}: {got:?} vs {want:?}");
             }
         }
     }

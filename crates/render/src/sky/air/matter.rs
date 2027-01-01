@@ -52,6 +52,7 @@ const LAYER: [f32; 2] = [25.0, 15.0];
 
 /// Steps on a way through the air.
 const PARTS: usize = 40;
+const ROUGH_PARTS: usize = 16;
 
 /// Part of what aerosol takes from the light that it scatters.
 const WHITE: f32 = 0.93;
@@ -205,26 +206,30 @@ impl Medium {
     /// earth, coming from the zenith angle with the cosine `mu`; from below the
     /// horizon as much as from the horizon.
     fn way(&self, r: f64, mu: f64) -> Light {
+        self.way_in(r, mu, PARTS)
+    }
+
+    fn way_in(&self, r: f64, mu: f64, parts: usize) -> Light {
         let mu = mu.max(horizon(r) + 1e-9);
         let (high, end) = ((r - GROUND) * (r + GROUND), exit(r, mu).0);
         if mu >= 0.0 {
-            return self.stretch(high, 2.0 * r * mu, end);
+            return self.stretch(high, 2.0 * r * mu, end, parts);
         }
         // Outwards both ways from where the ray comes closest to the ground:
         // there the air is densest.
         let deep = -r * mu;
         let low = high - deep * deep;
-        self.stretch(low, 0.0, end - deep) + self.stretch(low, 0.0, deep)
+        self.stretch(low, 0.0, end - deep, parts) + self.stretch(low, 0.0, deep, parts)
     }
 
     /// Optical depth of `long` km of a way that begins where the square of the
     /// distance from the middle of the earth is by `high` more than on the ground,
     /// and grows by `slope` per kilometre at first. Heights that are worked out from
     /// that need no doubles: nothing large is taken from something else as large.
-    fn stretch(&self, high: f64, slope: f64, long: f64) -> Light {
-        let (high, slope, long) = (high.max(0.0) as f32, slope as f32, long as f32 / (PARTS * PARTS) as f32);
+    fn stretch(&self, high: f64, slope: f64, long: f64, parts: usize) -> Light {
+        let (high, slope, long) = (high.max(0.0) as f32, slope as f32, long as f32 / (parts * parts) as f32);
         let mut met = [Fx8::zero(); 3];
-        for first in (0..PARTS).step_by(LANES) {
+        for first in (0..parts).step_by(LANES) {
             // Finer steps where it begins: each ends at the square of its number.
             let i = Fx8::from_array(std::array::from_fn(|l| (first + l) as f32));
             let (t, wide) = ((i * (i + 1.0) + 0.5) * long, (i * 2.0 + 1.0) * long);
@@ -270,10 +275,14 @@ pub fn exit(r: f64, mu: f64) -> (f64, bool) {
 /// where the sun touches the horizon.
 pub struct Sunlight {
     depth: Vec<Light>,
+    heights: usize,
+    angles: usize,
 }
 
 const HEIGHTS: usize = 64;
 const ANGLES: usize = 96;
+const ROUGH_HEIGHTS: usize = 32;
+const ROUGH_ANGLES: usize = 48;
 /// Half the width of the sun, radians.
 const DISC: f32 = 0.00465;
 
@@ -285,17 +294,33 @@ const AWAY: f32 = 0.19;
 impl Sunlight {
     /// `sun` is its elevation for the eye. Angles at which it never stands stay empty.
     pub fn new(air: &Medium, sun: f32) -> Sunlight {
+        Sunlight::build(air, sun, HEIGHTS, ANGLES, PARTS, true)
+    }
+
+    /// A smaller table with fewer integration steps, built on one thread for a sketch.
+    /// Near or below the horizon the full angular spacing is kept so twilight stays true.
+    pub fn rough(air: &Medium, sun: f32) -> Sunlight {
+        let angles = if sun < 0.2 { ANGLES } else { ROUGH_ANGLES };
+        Sunlight::build(air, sun, ROUGH_HEIGHTS, angles, ROUGH_PARTS, false)
+    }
+
+    fn build(air: &Medium, sun: f32, heights: usize, angles: usize, parts: usize, parallel: bool) -> Sunlight {
         let [least, most] = [sun - AWAY, sun + AWAY].map(|el| el.clamp(-FRAC_PI_2, FRAC_PI_2).sin() as f64);
-        let mut depth = vec![Fx8::splat(f32::NAN); HEIGHTS * ANGLES];
-        par::chunks_mut(&mut depth, ANGLES, |i, row| {
-            let a = i as f64 / (HEIGHTS - 1) as f64;
+        let mut depth = vec![Fx8::splat(f32::NAN); heights * angles];
+        let fill = |i: usize, row: &mut [Light]| {
+            let a = i as f64 / (heights - 1) as f64;
             let r = GROUND + a * a * (TOP - GROUND - 0.01);
             let low = horizon(r);
-            let mu = |j: usize| low + (1.0 - low) * (j as f64 / (ANGLES - 1) as f64).powi(2);
+            let mu = |j: usize| low + (1.0 - low) * (j as f64 / (angles - 1) as f64).powi(2);
             let asked = |j: usize| mu(j + 1) >= least && mu(j.saturating_sub(1)) <= most;
-            row.iter_mut().enumerate().filter(|(j, _)| asked(*j)).for_each(|(j, depth)| *depth = air.way(r, mu(j)));
-        });
-        Sunlight { depth }
+            row.iter_mut().enumerate().filter(|(j, _)| asked(*j)).for_each(|(j, depth)| *depth = air.way_in(r, mu(j), parts));
+        };
+        if parallel {
+            par::chunks_mut(&mut depth, angles, fill);
+        } else {
+            depth.chunks_mut(angles).enumerate().for_each(|(i, row)| fill(i, row));
+        }
+        Sunlight { depth, heights, angles }
     }
 
     /// What is left of it at the height `alt` with the sun at the cosine `mu` of the
@@ -307,7 +332,7 @@ impl Sunlight {
         if risen.lane(0) <= 0.0 {
             return Fx8::zero();
         }
-        let (depth, (j, f)) = (self.over(alt), angle(above, low));
+        let (depth, (j, f)) = (self.over(alt), angle(above, low, self.angles));
         (f.mix(depth(j[0]), depth(j[0] + 1)) * -1.0).exp() * risen
     }
 
@@ -319,7 +344,7 @@ impl Sunlight {
         let (mut here, mut fall) = (u32::MAX, Fall::new(Fx8::zero(), Fx8::zero()));
         for (k, sun) in at.sun.iter().enumerate() {
             let above = *sun - low;
-            let (risen, (j, f)) = (risen(above).to_array(), angle(above, low));
+            let (risen, (j, f)) = (risen(above).to_array(), angle(above, low, self.angles));
             let f = (f * 2.0 - 1.0).to_array();
             for l in 0..LANES {
                 if risen[l] <= 0.0 {
@@ -337,17 +362,17 @@ impl Sunlight {
     /// The depths at the height `alt`, angle by angle.
     #[inline(always)]
     fn over(&self, alt: f32) -> impl Fn(u32) -> Light + '_ {
-        let (i, f) = cell(Fx8::splat((alt / (TOP - GROUND) as f32).clamp(0.0, 1.0).sqrt() * (HEIGHTS - 1) as f32), HEIGHTS);
-        let i = i[0] as usize * ANGLES;
-        move |j| f.mix(self.depth[i + j as usize], self.depth[i + ANGLES + j as usize])
+        let (i, f) = cell(Fx8::splat((alt / (TOP - GROUND) as f32).clamp(0.0, 1.0).sqrt() * (self.heights - 1) as f32), self.heights);
+        let (i, angles) = (i[0] as usize * self.angles, self.angles);
+        move |j| f.mix(self.depth[i + j as usize], self.depth[i + angles + j as usize])
     }
 }
 
 /// Between which angles of the table the sun stands where the horizon lies at `low`
 /// and the sun `above` it.
 #[inline(always)]
-fn angle(above: Fx8, low: f32) -> ([u32; LANES], Fx8) {
-    cell((above * (1.0 / (1.0 - low))).max(Fx8::zero()).sqrt() * (ANGLES - 1) as f32, ANGLES)
+fn angle(above: Fx8, low: f32, angles: usize) -> ([u32; LANES], Fx8) {
+    cell((above * (1.0 / (1.0 - low))).max(Fx8::zero()).sqrt() * (angles - 1) as f32, angles)
 }
 
 /// What is left of light between two depths, half way between which `at` is zero: as

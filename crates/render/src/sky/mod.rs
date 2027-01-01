@@ -131,6 +131,16 @@ impl Dome {
     pub fn from_previous(sky: &Sky, prev: Option<&Dome>) -> Dome {
         let power = if sky.moon { MOON } else { V3::ONE };
         let air = Arc::new(Air::from_previous(sky.sun, power, sky.haze, sky.ground, prev.map(|p| &*p.air)));
+        Dome::from_air(sky, air, prev)
+    }
+
+    /// A coarser sky for sketches, keeping direct sunlight exact.
+    pub fn rough(sky: &Sky) -> Dome {
+        let power = if sky.moon { MOON } else { V3::ONE };
+        Dome::from_air(sky, Arc::new(Air::rough(sky.sun, power, sky.haze, sky.ground)), None)
+    }
+
+    fn from_air(sky: &Sky, air: Arc<Air>, prev: Option<&Dome>) -> Dome {
         let scale = (1.0 - sky.overcast).max(0.0) / (PI * SUN_ANGLE.sin().powi(2));
         let disc = air.sun_disc(SUN_ANGLE, !sky.moon, scale);
         let dark = sky.moon || sky.sun.y < -0.07;

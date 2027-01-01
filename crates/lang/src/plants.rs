@@ -237,8 +237,20 @@ pub const PLANTS: &[Prim] = &[
         points: false,
         make: |a| {
             let base = a.num("coarse");
-            let coarse = if a.check && a.leeway > 0.0 {
-                let c = (base.max(1.0) * 3.0).clamp(base, 12.0);
+            let length = a.num("length").max(1.0);
+            let factor = if a.leeway > 0.0 {
+                if a.check {
+                    3.0
+                } else if a.coarse {
+                    (a.leeway / (0.04 * length)).clamp(1.0, 3.0)
+                } else {
+                    1.0
+                }
+            } else {
+                1.0
+            };
+            let coarse = if factor > 1.0 {
+                let c = (base.max(1.0) * factor).clamp(base, 12.0);
                 if c > base {
                     a.fewer.set(true);
                 }
@@ -317,8 +329,20 @@ pub const PLANTS: &[Prim] = &[
                 },
                 coarse: {
                     let base = a.num("coarse").clamp(1.0, 64.0);
-                    if a.check && a.leeway > 0.0 {
-                        let c = (base * 3.0).clamp(base, 12.0);
+                    let leaf = a.num("leaf").max(1.0);
+                    let factor = if a.leeway > 0.0 {
+                        if a.check {
+                            3.0
+                        } else if a.coarse {
+                            (a.leeway / (0.04 * leaf)).clamp(1.0, 3.0)
+                        } else {
+                            1.0
+                        }
+                    } else {
+                        1.0
+                    };
+                    if factor > 1.0 {
+                        let c = (base * factor).clamp(base, 12.0);
                         if c > base {
                             a.fewer.set(true);
                         }

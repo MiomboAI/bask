@@ -14,6 +14,7 @@ const EYE: f64 = 0.002;
 pub const AROUND: usize = 64;
 /// Steps up to `REACH`, and as many beyond it.
 pub const STEPS: usize = 40;
+const ROUGH_STEPS: usize = 16;
 /// Kilometres up to which the light before things is known; further steps only feed
 /// the sky.
 pub const REACH: f64 = 160.0;
@@ -39,19 +40,37 @@ pub struct Day {
     sun: [f64; 2],
     /// Cosines of the azimuths.
     around: Round,
+    /// Integration steps used along sky rings.
+    steps: usize,
 }
 
 impl Day {
     /// `sun` is the sine of its elevation.
     pub fn new(sun: f32, haze: f32, ground: V3) -> Day {
+        Day::build(sun, haze, ground, false)
+    }
+
+    /// A coarser solution for a sketch.
+    pub fn rough(sun: f32, haze: f32, ground: V3) -> Day {
+        Day::build(sun, haze, ground, true)
+    }
+
+    fn build(sun: f32, haze: f32, ground: V3, roughly: bool) -> Day {
         let air = Medium::new(haze, ground, column::straight());
         let el = sun.clamp(-1.0, 1.0).asin();
-        let sunlight = Sunlight::new(&air, el);
-        let columns = Columns::new(&air, &sunlight, el);
+        let sunlight = if roughly { Sunlight::rough(&air, el) } else { Sunlight::new(&air, el) };
+        let columns = if roughly { Columns::rough(&air, &sunlight, el) } else { Columns::new(&air, &sunlight, el) };
         let turn = |i: usize| (i as f32 / (AROUND - 1) as f32 * PI).cos();
         let around = std::array::from_fn(|k| Fx8::from_array(std::array::from_fn(|l| turn(k * LANES + l))));
         let high = sun as f64;
-        Day { air, sunlight, columns, sun: [high, (1.0 - high * high).max(0.0).sqrt()], around }
+        Day {
+            air,
+            sunlight,
+            columns,
+            sun: [high, (1.0 - high * high).max(0.0).sqrt()],
+            around,
+            steps: if roughly { ROUGH_STEPS } else { STEPS },
+        }
     }
 }
 
@@ -148,10 +167,10 @@ impl Ring<'_> {
 
     /// Go from the eye up to `end` km, in finer steps close to it, where the air is
     /// dense; after each step somebody looks at what there is so far.
-    fn near(&self, end: f64, mut look: impl FnMut(usize, &Gains)) -> Gains {
+    fn near(&self, end: f64, steps: usize, mut look: impl FnMut(usize, &Gains)) -> Gains {
         let mut sum = Gains::none();
-        let at = |i: usize| (square(i) * REACH).min(end);
-        for i in 0..STEPS {
+        let at = |i: usize| (square(i, steps) * REACH).min(end);
+        for i in 0..steps {
             if at(i + 1) > at(i) {
                 self.step(&mut sum, at(i), at(i + 1));
             }
@@ -162,11 +181,12 @@ impl Ring<'_> {
 
     /// Light from the sky, or else from the ground and the air before it.
     pub fn sky(&self) -> Gains {
+        let steps = self.day.steps;
         let near = self.len.min(REACH);
-        let mut sum = self.near(near, |_, _| ());
+        let mut sum = self.near(near, steps, |_, _| ());
         if self.len > near {
-            let at = |i: usize| near + (self.len - near) * square(i);
-            (0..STEPS).for_each(|i| self.step(&mut sum, at(i), at(i + 1)));
+            let at = |i: usize| near + (self.len - near) * square(i, steps);
+            (0..steps).for_each(|i| self.step(&mut sum, at(i), at(i + 1)));
         }
         if self.hit {
             let (left, again) = (sum.left, &mut sum.by[2]);
@@ -177,7 +197,7 @@ impl Ring<'_> {
 
     /// What the air before things adds and lets through, up to every step.
     pub fn things(&self, look: impl FnMut(usize, &Gains)) {
-        self.near(if self.hit { REACH } else { self.len.min(REACH) }, look);
+        self.near(if self.hit { REACH } else { self.len.min(REACH) }, STEPS, look);
     }
 }
 
@@ -189,8 +209,8 @@ fn small_asin(x: Fx8) -> Fx8 {
 }
 
 /// Share of the way after so many steps.
-fn square(i: usize) -> f64 {
-    (i as f64 / STEPS as f64).powi(2)
+fn square(i: usize, steps: usize) -> f64 {
+    (i as f64 / steps as f64).powi(2)
 }
 
 #[cfg(test)]
@@ -216,7 +236,7 @@ mod tests {
     fn dusk_comes_later_to_the_land_ahead() {
         let day = Day::new(-0.1, 1.0, V3::splat(0.3));
         let ring = Ring::new(&day, -0.0009);
-        let (all, air) = (ring.sky(), ring.near(ring.len, |_, _| ()));
+        let (all, air) = (ring.sky(), ring.near(ring.len, STEPS, |_, _| ()));
         let [ahead, behind] = [0, AROUND - 1].map(|a| all.by[2][a] - air.by[2][a]);
         assert!(ahead.gt(behind * 1.02).all() && behind.gt(Fx8::zero()).all(), "{ahead:?} {behind:?}");
     }
