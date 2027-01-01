@@ -25,7 +25,7 @@ at least .85), their outlines (at least .60), and the mean brightness within 5 %
 ## The programs
 
 Theirs are the newest there were, at the commits in [`pins`](pins), ours is this
-checkout. All are built for processors with AVX2, which makes theirs about 7 %
+checkout or a released program. All are built for processors with AVX2, which makes theirs about 7 %
 faster. Each runs in a sealed box without a network, on the same four processors
 with four threads, all pictures at 640x360.
 
@@ -132,4 +132,4 @@ evals/duel/run
 
 What is on the board follows from the lines in [`results/`](results), one for
 every picture that was made: `evals board evals/duel/results` prints it. The first
-two full runs are in folders of their own there.
+three full runs are in folders of their own there.

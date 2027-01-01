@@ -1,43 +1,41 @@
 # The board
 
-Measured on 31 December 2026: Bask at commit `d68855d`, which is not a released
-version, beside Sculta v0.6.0 and Jolteon v0.1.0, the newest there were
+Measured on 1 January 2027: Bask 0.3.0, the program as anybody downloads it,
+beside Sculta v0.6.0 and Jolteon v0.1.0, the newest there were
 ([pins](/evals/duel/pins)). Four threads of an AMD EPYC of the Milan generation,
-which had other work to do as well; mistakes planted with the seed 2026. The
+which had other work to do as well; mistakes planted with the seed 2026. Theirs
+was measured in the afternoon and ours in the evening. The
 [README](/evals/duel/README.md) says how it is done, and what lost, even and won
 mean.
 
-This is the third full run. [The first](/evals/duel/results/2026-12-28/BOARD.md)
-and [the second](/evals/duel/results/2026-12-30/BOARD.md) were made with older
-versions of Bask. New since the second: both sides may bring their quickest
-pictures, ours a sketch (`em look --quick`) and the plain shapes (`em look
---plain`), theirs Jolteon at half the size inside and Sculta's own drawing. A
-picture without the light of the scene stands only beside another without it.
+This is the fourth full run. [The first](/evals/duel/results/2026-12-28/BOARD.md),
+[the second](/evals/duel/results/2026-12-30/BOARD.md) and
+[the third](/evals/duel/results/2026-12-31/BOARD.md) were made with older
+versions of Bask. Of eleven rows the third run had four won and three lost.
 
 Three things to know when reading it:
 
-- A sketch of ours costs about an eighth of what our cheapest picture did in the
-  second run. Half the size inside makes Jolteon more than twice as quick as it was
-  there, and it stays ahead for any first picture.
 - Jolteon's quick pictures do not show the hall as its own final picture does: too
   bright, with light where the roof keeps it out. There it needs its path tracer,
-  which is the 3.4 seconds in the row for a picture that shows it.
+  which is the 3.5 seconds in the row for a picture that shows it.
 - In the yard our sketch is within 35 dB of our own exact picture by itself, which
-  is the .084 seconds in the row for a clean picture. That is one bare scene in the
-  sun; with paths of light a clean picture there takes about 1 second, theirs 1.2.
+  is the .056 seconds in the row for a clean picture. That is one bare scene in the
+  sun; with paths of light a clean picture there takes longer.
+- The check says more than in the third run, so there is more to read: 388 tokens
+  where it was 308.
 
 Where there are 4 numbers they belong to the scenes studio3, hall, yard, bench.
 
 | | What | Bask | Sculta, Jolteon | Ours by theirs |
 |---|---|---|---|---|
-| **lost** | Memory for the first picture that shows it, MB | 27, 26, 26, 24 | 12, 28, 11, 12 | 1.8 |
-| **lost** | Memory for the clean picture, MB | 185, 174, 26, 172 | 96, 95, 28, 96 | 1.6 |
-| **lost** | Any first picture in the light of the scene, processor seconds | 0.11, 0.10, 0.084, 0.069 | 0.077, 0.058, 0.069, 0.069 | 1.3 |
-| unsteady | The shapes alone, without the light of the scene, processor seconds | 0.009, 0.005, 0.006, 0.006 | 0.014, 0.004, 0.011, 0.010 | 0.76 |
-| unsteady | A first picture that shows what the final one will, processor seconds | 0.11, 0.10, 0.084, 0.069 | 0.077, 3.4, 0.069, 0.069 | 0.48 |
+| **lost** | Memory for the clean picture, MB | 181, 170, 20, 171 | 96, 96, 28, 96 | 1.4 |
+| **lost** | Memory for the first picture that shows it, MB | 20, 21, 20, 20 | 12, 95, 12, 12 | 1.0 |
+| even | Any first picture in the light of the scene, processor seconds | 0.076, 0.095, 0.056, 0.064 | 0.077, 0.061, 0.064, 0.074 | 1.0 |
 | even | False alarms on scenes without a mistake | 0 of 12 | 3 of 12 |  |
-| even | Memory for the shapes alone, MB | 9.9, 8.7, 8.9, 9.2 | 12, 8.5, 11, 11 | 0.88 |
 | won | Planted mistakes that the check tells | 31 of 32 | 23 of 32 |  |
-| won | A spotless picture (40 dB), processor seconds | 3.8, 4.0, 1.1, 1.3 | 5.3, 25, 2.2, 3.0 | 0.40 |
-| won | Tokens to read when there is no mistake | 308 | 1247 | 0.26 |
-| won | A clean picture (35 dB from the exact one), processor seconds | 2.1, 1.8, 0.084, 0.83 | 3.3, 5.3, 1.2, 3.0 | 0.25 |
+| won | The shapes alone, without the light of the scene, processor seconds | 0.009, 0.006, 0.005, 0.007 | 0.013, 0.006, 0.010, 0.011 | 0.70 |
+| won | Memory for the shapes alone, MB | 7.8, 6.8, 7.0, 7.0 | 12, 8.3, 11, 11 | 0.68 |
+| won | A spotless picture (40 dB), processor seconds | 4.0, 4.6, 1.2, 1.4 | 5.3, 25, 2.2, 3.2 | 0.43 |
+| won | A first picture that shows what the final one will, processor seconds | 0.076, 0.095, 0.056, 0.064 | 0.077, 3.5, 0.064, 0.074 | 0.38 |
+| won | Tokens to read when there is no mistake | 388 | 1247 | 0.33 |
+| won | A clean picture (35 dB from the exact one), processor seconds | 2.1, 1.9, 0.056, 0.88 | 3.2, 5.6, 1.2, 3.2 | 0.23 |
