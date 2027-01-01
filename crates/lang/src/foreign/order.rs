@@ -106,8 +106,10 @@ pub(super) fn order(mut all: Line, known: &Known) -> Vec<Line> {
     let front = 1 + all.iter().skip(1).take_while(|p| !ends(p)).count();
     let begins = all[..front].iter().rposition(|p| known.begins(&p.text));
     if let Some(k) = begins {
-        // What stands before the thing says what it is like.
-        let like = |p: &Piece| known.quality(&p.text) && !POURED.contains(&p.text.as_str()) || p.text.starts_with('#') || !known.thing(&all[k].text) && !ends(p);
+        // What stands before the thing says what it is like. A lens before the sun is that of a shot
+        // whose first word is missing.
+        let lasts = ["shot", "film", "fade", "music", "sound"].iter().any(|w| all[k].is(w));
+        let like = |p: &Piece| known.quality(&p.text) && !POURED.contains(&p.text.as_str()) || p.text.starts_with('#') || !known.thing(&all[k].text) && !ends(p) && (lasts || p.numbers().is_empty());
         if !all[..k].iter().all(like) {
             return vec![all];
         }
