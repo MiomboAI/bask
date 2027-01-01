@@ -5,7 +5,7 @@
 //! developed. So whatever one of them cannot spread over all threads keeps
 //! no thread waiting.
 
-use crate::answer::Answer;
+use crate::answer::{Answer, Wrong};
 use crate::clock::Clock;
 use crate::effort::{self, Taken};
 use crate::flight::{Flown, PATHS};
@@ -48,13 +48,13 @@ struct Slate {
 
 impl<'a> Take<'a> {
     /// Set up a shot; `cache` holds what others have already built.
-    pub fn new(source: &'a Source, shot: usize, cache: Cache, size: (usize, usize), spp: Option<f32>) -> Result<Take<'a>, String> {
+    pub fn new(source: &'a Source, shot: usize, cache: Cache, size: (usize, usize), spp: Option<f32>) -> Result<Take<'a>, Wrong> {
         let stage = source.film.stage(shot, cache).map_err(|e| source.report(e))?;
         Ok(Take { source, shot, stage, size, spp })
     }
 
     /// Film `frames` and hand each finished picture, as code values, to `out`.
-    pub fn film(&mut self, frames: Range<usize>, clock: &Clock, answer: &Answer, mut out: impl FnMut(usize, &[V3]) -> Result<(), String> + Send) -> Result<(), String> {
+    pub fn film(&mut self, frames: Range<usize>, clock: &Clock, answer: &Answer, mut out: impl FnMut(usize, &[V3]) -> Result<(), Wrong> + Send) -> Result<(), Wrong> {
         if let Some(flight) = self.stage.flight().map_err(|e| self.source.report(e))? {
             return self.fly(&flight, frames, clock, answer, out);
         }
@@ -127,7 +127,7 @@ impl<'a> Take<'a> {
 
     /// The same for a shot of light on its way. All its pictures are sums over the
     /// same paths, which are the same too if only some `frames` are asked for.
-    fn fly(&mut self, flight: &Flight, frames: Range<usize>, clock: &Clock, answer: &Answer, mut out: impl FnMut(usize, &[V3]) -> Result<(), String>) -> Result<(), String> {
+    fn fly(&mut self, flight: &Flight, frames: Range<usize>, clock: &Clock, answer: &Answer, mut out: impl FnMut(usize, &[V3]) -> Result<(), Wrong>) -> Result<(), Wrong> {
         let Take { source, stage, size: (w, h), spp, .. } = self;
         let (w, h, film) = (*w, *h, &source.film);
         let all = film.frames(self.shot);

@@ -1,13 +1,15 @@
 //! `em help`: the table of commands as text.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
 use crate::commands::{find, Command, COMMANDS};
+use crate::json::ABOUT;
 
 /// What there is, or what one command can be told.
-pub fn help(args: &Args, answer: &Answer) -> Result<End, String> {
+pub fn help(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let text = match args.file() {
         "" => all(),
+        "json" => ABOUT.into(),
         name => about(find(name)?),
     };
     answer.line(text.trim_end());

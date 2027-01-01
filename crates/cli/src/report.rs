@@ -41,7 +41,12 @@ pub fn light(l: &Lighting) -> String {
 /// `mug, white glaze, 9.2x10x11.4cm centre 62%h sharp, at the end left 74%h`
 pub fn sight(o: &Sight, end: Option<&Sight>) -> String {
     let stuff = if o.stuff.is_empty() { String::new() } else { format!(", {}", o.stuff) };
-    let mut s = format!("{}{stuff}, {} {}", o.name, size(&o.size.to_array()), framing(o));
+    format!("{}{stuff}, {} {}", o.name, size(&o.size.to_array()), view(o, end))
+}
+
+/// `centre 62%h sharp, at the end left 74%h`
+pub fn view(o: &Sight, end: Option<&Sight>) -> String {
+    let mut s = framing(o);
     match end {
         None => s += ", leaves the frame",
         Some(e) if (e.height() / o.height() - 1.0).abs() > 0.08 || e.place() != o.place() => {

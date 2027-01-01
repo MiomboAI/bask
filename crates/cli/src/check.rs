@@ -3,11 +3,12 @@
 //! short, one line per fact, complaints marked with `!`, and in the last line
 //! how many of these there are, or `ok`.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
+use crate::json::{lengths, object, rounded};
 use crate::making::making;
 use crate::phrase::{few, short};
-use crate::report::{complaints, event, hint, light, sight};
+use crate::report::{complaints, event, hint, light, sight, view};
 use crate::source::Source;
 use em_lang::{Cache, Film, Sight, What};
 use em_render::late::{self, LIGHT};
@@ -17,11 +18,32 @@ use std::collections::HashSet;
 /// Objects told per shot, and things that happen; the rest is counted.
 const LINES: usize = 10;
 
-pub fn check(args: &Args, answer: &Answer) -> Result<End, String> {
+pub fn check(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let source = Source::open(args)?;
     let film = &source.film;
     let shots = source.shots(args)?;
     answer.line(title(film));
+    answer.fact("seconds", rounded(film.before(film.shots.len())));
+    answer.fact("width", film.w);
+    answer.fact("height", film.h);
+    answer.fact("fps", rounded(film.fps));
+    let shot = |s: usize, camera: &str, light: &str| {
+        let (from, to) = (rounded(film.before(s)), rounded(film.before(s + 1)));
+        answer.item("shots", object([("shot", (s + 1).into()), ("from", from), ("to", to), ("camera", camera.into()), ("light", light.into())]));
+    };
+    // Of one shot, or of the whole film.
+    let note = |list: &'static str, shot: Option<usize>, text: &str| match shot {
+        Some(s) => answer.item(list, object([("shot", (s + 1).into()), ("text", text.into())])),
+        None => answer.item(list, object([("text", text.into())])),
+    };
+    let notice = |shot: usize, text: String| {
+        answer.line(format!("  {text}"));
+        note("notes", Some(shot), &text);
+    };
+    let problem = |shot: Option<usize>, text: &str| {
+        answer.line(format!("! {text}"));
+        note("problems", shot, text);
+    };
     let mut cache = Cache::default();
     let mut said = HashSet::new();
     // Places of which it was said that their furniture is too small.
@@ -33,27 +55,37 @@ pub fn check(args: &Args, answer: &Answer) -> Result<End, String> {
         let when = format!("shot {}, {}-{} s", s + 1, short(film.before(s)), short(film.before(s + 1)));
         if film.shots[s].card {
             answer.line(format!("{when}: a title on black"));
+            shot(s, "", "");
+            note("notes", Some(s), "a title on black");
             cache = std::mem::take(&mut stage.cache);
             continue;
         }
         let v = stage.survey().map_err(|e| source.report(e))?;
-        answer.line(format!("{when}: {}", taken(&v.scene)));
-        answer.line(format!("  light: {}", light(&v.lighting)));
+        let (camera, light) = (taken(&v.scene), light(&v.lighting));
+        answer.line(format!("{when}: {camera}"));
+        answer.line(format!("  light: {light}"));
+        shot(s, &camera, &light);
         if let Some(p) = v.lighting.place.as_ref().filter(|p| p.narrow && floor.insert(p.name.clone())) {
-            answer.line(format!("  on the floor: too wide for what there is to stand on in {}", p.name));
+            notice(s, format!("on the floor: too wide for what there is to stand on in {}", p.name));
         }
         if let Some(flight) = stage.flight().map_err(|e| source.report(e))? {
-            answer.line(format!("  {}; {}", under_way(&flight), memory((film.w, film.h), film.frames(s))));
+            notice(s, format!("{}; {}", under_way(&flight), memory((film.w, film.h), film.frames(s))));
             if let Some(c) = never_seen(&flight, &v.scene, film.shots[s].dur) {
                 said.insert(format!("{when}: {c}"));
-                answer.line(format!("! {c}"));
+                problem(Some(s), &c);
             }
         }
         // What is dropped is told with its fall.
         let dropped = |o: &Sight| v.events.iter().any(|e| e.name == o.name && matches!(e.what, What::Falls { dropped: true, .. }));
-        let there = v.sights.iter().filter(|o| !dropped(o));
-        let objects: Vec<String> = there.map(|o| sight(o, v.later.iter().find(|l| l.name == o.name))).collect();
+        let later = |o: &Sight| v.later.iter().find(|l| l.name == o.name);
+        let there: Vec<&Sight> = v.sights.iter().filter(|o| !dropped(o)).collect();
+        for o in &there {
+            let at = o.at.to_array().into_iter().map(rounded).collect();
+            answer.item("things", object([("shot", (s + 1).into()), ("name", o.name.clone().into()), ("stuff", o.stuff.clone().into()), ("size", lengths(&o.size.to_array())), ("at", at), ("view", view(o, later(o)).into())]));
+        }
+        let objects: Vec<String> = there.iter().map(|o| sight(o, later(o))).collect();
         let events: Vec<String> = v.events.iter().filter_map(|e| event(e, v.seen(e))).collect();
+        events.iter().for_each(|e| note("events", Some(s), e));
         for (all, rest) in [(objects, "smaller"), (events, "events")] {
             all.iter().take(LINES).for_each(|l| answer.line(format!("  {l}")));
             if all.len() > LINES {
@@ -61,11 +93,11 @@ pub fn check(args: &Args, answer: &Answer) -> Result<End, String> {
             }
         }
         if let Some(h) = hint(&v) {
-            answer.line(format!("  {h}"));
+            notice(s, h);
         }
         // What stays wrong from shot to shot is told once.
         for c in complaints(&v).into_iter().filter(|c| said.insert(c.clone())) {
-            answer.line(format!("! {c}"));
+            problem(Some(s), &c);
         }
         let lost: Vec<String> = v.missed.iter().filter(|m| !m.own).map(|m| m.name.clone()).collect();
         never = Some(match never {
@@ -76,15 +108,18 @@ pub fn check(args: &Args, answer: &Answer) -> Result<End, String> {
     }
     if args.on("make") {
         let made = making(&source, shots.clone(), cache)?;
-        made.judged.iter().for_each(|l| answer.line(l));
+        for l in &made.judged {
+            answer.line(l);
+            note("notes", None, l.trim());
+        }
         for c in made.faults {
-            answer.line(format!("! {c}"));
+            problem(None, &c);
             said.insert(c);
         }
     }
     if let Some(names) = never.filter(|n| !n.is_empty() && shots.len() == film.shots.len()) {
         said.insert(String::new());
-        answer.line(format!("! in none of the shots: {}", few(&names)));
+        problem(None, &format!("in none of the shots: {}", few(&names)));
     }
     answer.line(verdict(said.len()));
     Ok(if said.is_empty() { End::Good } else { End::Found })

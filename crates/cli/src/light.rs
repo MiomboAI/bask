@@ -1,10 +1,9 @@
 //! `em light`: what falls on a small thing in the middle of a place, by side
 //! and colour, and the view all around it. The tool for building sets.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
 use crate::phrase::short;
-use crate::source::list;
 use em_base::{color, img, v3, Xf, V3};
 use em_lang::{Cache, Film, Kind, Sight};
 use em_post::expose::Paper;
@@ -20,14 +19,14 @@ const H: usize = W / 2;
 const SPOT: V3 = v3(0.0, 8.0, 0.0);
 
 /// The film of that name, or else one that shows the place of that name.
-fn text(args: &Args) -> Result<String, String> {
+fn text(args: &Args) -> Result<String, Wrong> {
     let place = args.file();
     args.source().or_else(|e| {
-        let library = Film::compile("").map_err(|e| list("std", &e))?;
+        let library = Film::compile("").map_err(|e| Wrong::film("std", e))?;
         // Something may be said about it: `bar lux 40`.
         let meant = library.explain(place.split(' ').next().unwrap_or_default());
         if meant.iter().all(|e| e.kind != Kind::Place) {
-            return Err(format!("{e}; there is no place of that name either, em words lists them"));
+            return Err(format!("{e}; there is no place of that name either, em words lists them").into());
         }
         // A crumb to look at brings the camera indoors, where no wall is taken
         // out of its way.
@@ -35,8 +34,8 @@ fn text(args: &Args) -> Result<String, String> {
     })
 }
 
-pub fn light(args: &Args, answer: &Answer) -> Result<End, String> {
-    let fail = |e: Vec<em_lang::Error>| list(args.file(), &e);
+pub fn light(args: &Args, answer: &Answer) -> Result<End, Wrong> {
+    let fail = |e: Vec<em_lang::Error>| Wrong::film(args.file(), e);
     let film = Film::compile(&text(args)?).map_err(fail)?;
     let mut stage = film.stage(0, Cache::default()).map_err(fail)?;
     let spot = clear(&stage.survey().map_err(fail)?.sights);

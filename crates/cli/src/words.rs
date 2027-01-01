@@ -1,53 +1,95 @@
 //! `em words`: every word of the library by subject, or what single words
 //! mean.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
 use crate::card;
+use crate::json::{lengths, object, Json};
 use crate::phrase::{few, size};
-use crate::source::list;
 use em_lang::{nearest, Entry, Film, Kind, Takes};
 
-pub fn words(args: &Args, answer: &Answer) -> Result<End, String> {
-    let film = Film::compile("").map_err(|e| list("std", &e))?;
+pub fn words(args: &Args, answer: &Answer) -> Result<End, Wrong> {
+    let film = Film::compile("").map_err(|e| Wrong::film("std", e))?;
     if args.words.is_empty() {
         for (about, names) in film.words() {
             answer.line(format!("{about}: {}", names.join(" ")));
+            answer.item("subjects", object([("about", about.into()), ("words", names.into_iter().collect())]));
         }
     }
-    for line in args.words.iter().flat_map(|w| explain(&film, w)) {
-        answer.line(line);
+    for word in args.words.iter().map(|w| w.to_lowercase()) {
+        for meaning in meanings(&film, &word) {
+            meaning.lines(&word).iter().for_each(|l| answer.line(l));
+            answer.item("words", meaning.facts(&word));
+        }
     }
     Ok(End::Good)
 }
 
+/// What there is to say about a word.
+enum Meaning {
+    /// What the library knows.
+    Known(Entry),
+    /// A page of the card, and what it says there.
+    Card(&'static str, String),
+    /// How it is written, and as what that is understood.
+    Understood(String, String),
+    /// It is no word. These are near.
+    None(Vec<String>),
+}
+
 /// What the library knows about a word, or else what the card says about it and
 /// what it is another name for, or else the words that are nearest.
-fn explain(film: &Film, word: &str) -> Vec<String> {
-    let word = &*word.to_lowercase();
-    let entries = film.explain(word);
-    let known = entries.iter().flat_map(|e| entry(word, e));
-    let page = |name: &str| if name.is_empty() { "em card".into() } else { format!("em card {name}") };
-    let said = card::about(word).into_iter().map(|(name, text)| format!("{word}, from {}: {}", page(name), text.replace('\n', " ")));
-    let also = film.understood(word).into_iter().map(|(said, meant)| format!("{word}: `{said}` is understood as `{meant}`"));
+fn meanings(film: &Film, word: &str) -> Vec<Meaning> {
+    let known = film.explain(word);
     // A colour may be a word of the language as well, as `white 5600K` is.
-    let more = said.filter(|_| entries.iter().all(|e| e.kind == Kind::Color)).chain(also.filter(|_| entries.is_empty()));
-    let told: Vec<String> = known.chain(more).collect();
-    if !told.is_empty() {
-        return told;
+    let (only_color, unknown) = (known.iter().all(|e| e.kind == Kind::Color), known.is_empty());
+    let said = card::about(word).into_iter().filter(|_| only_color).map(|(page, text)| Meaning::Card(page, text.replace('\n', " ")));
+    let also = film.understood(word).into_iter().filter(|_| unknown).map(|(said, meant)| Meaning::Understood(said.to_string(), meant.to_string()));
+    let all: Vec<Meaning> = known.into_iter().map(Meaning::Known).chain(said).chain(also).collect();
+    if !all.is_empty() {
+        return all;
     }
     let mut near = film.like(word);
     if let Some(w) = nearest(word, card::words()).filter(|w| !near.contains(w)) {
         near.insert(0, w);
     }
-    let near = if near.is_empty() { "em words lists all there are".into() } else { format!("near it: {}", near.join(", ")) };
-    vec![format!("{word}: no such word; {near}")]
+    vec![Meaning::None(near.into_iter().map(String::from).collect())]
 }
 
-/// `mug: thing, 11.7x9.8x8.4cm. A mug with a handle.`, what it takes, and what it
-/// is made of.
-fn entry(word: &str, e: &Entry) -> Vec<String> {
-    let kind = match e.kind {
+impl Meaning {
+    fn lines(&self, word: &str) -> Vec<String> {
+        match self {
+            Meaning::Known(e) => entry(word, e),
+            Meaning::Card(page, text) => vec![format!("{word}, from {}: {text}", called(page))],
+            Meaning::Understood(said, meant) => vec![format!("{word}: `{said}` is understood as `{meant}`")],
+            Meaning::None(near) if near.is_empty() => vec![format!("{word}: no such word; em words lists all there are")],
+            Meaning::None(near) => vec![format!("{word}: no such word; near it: {}", near.join(", "))],
+        }
+    }
+
+    fn facts(&self, word: &str) -> Json {
+        let word = ("word", word.into());
+        match self {
+            Meaning::Known(e) => {
+                let takes = e.takes.iter().map(|s| object([("name", s.name.clone().into()), ("kind", sort(s.takes).into()), ("default", s.default.clone().into())]));
+                let (size, made) = e.built.as_ref().map_or((Json::List(vec![]), vec![]), |b| (lengths(&b.size.to_array()), b.of.clone()));
+                object([word, ("kind", kind(e).into()), ("of", e.parent.clone().unwrap_or_default().into()), ("about", e.about.clone().into()), ("size", size), ("takes", takes.collect()), ("made", made.into_iter().collect())])
+            }
+            Meaning::Card(page, text) => object([word, ("from", called(page).into()), ("text", text.clone().into())]),
+            Meaning::Understood(said, meant) => object([word, ("text", said.clone().into()), ("means", meant.clone().into())]),
+            // None at all is an answer too.
+            Meaning::None(near) => Json::Object(vec![word, ("near", near.iter().cloned().collect())]),
+        }
+    }
+}
+
+/// How a page of the card is asked for.
+fn called(page: &str) -> String {
+    if page.is_empty() { "em card".into() } else { format!("em card {page}") }
+}
+
+fn kind(e: &Entry) -> &'static str {
+    match e.kind {
         Kind::Thing => "thing",
         Kind::Material => "material",
         Kind::Treatment => "treatment of a material",
@@ -55,11 +97,26 @@ fn entry(word: &str, e: &Entry) -> Vec<String> {
         Kind::Light => "light",
         Kind::Look => "look",
         Kind::Color => "colour",
-    };
+    }
+}
+
+fn sort(takes: Takes) -> &'static str {
+    match takes {
+        Takes::Number => "number",
+        Takes::Text => "text",
+        Takes::Color => "colour",
+        Takes::Material => "material",
+        Takes::Word => "word",
+    }
+}
+
+/// `mug: thing, 11.7x9.8x8.4cm. A mug with a handle.`, what it takes, and what it
+/// is made of.
+fn entry(word: &str, e: &Entry) -> Vec<String> {
     let parent = e.parent.as_ref().map(|p| format!(", a kind of {p}"));
     let extent = e.built.as_ref().map(|b| format!(", {}", size(&b.size.to_array())));
     let about = (!e.about.is_empty()).then(|| format!(". {}", e.about));
-    let head = [Some(format!("{word}: {kind}")), parent, extent, about].into_iter().flatten().collect();
+    let head = [Some(format!("{word}: {}", kind(e))), parent, extent, about].into_iter().flatten().collect();
     let takes = match (e.kind, &e.takes[..]) {
         (Kind::Treatment, [s]) => Some(format!("  takes one number: {}, otherwise {}", s.name, s.default)),
         _ => settings(e),
@@ -82,6 +139,11 @@ fn settings(e: &Entry) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn explain(film: &Film, word: &str) -> Vec<String> {
+        let word = &word.to_lowercase();
+        meanings(film, word).iter().flat_map(|m| m.lines(word)).collect()
+    }
 
     fn told(word: &str) -> Vec<String> {
         explain(&Film::compile("").unwrap(), word)

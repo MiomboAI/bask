@@ -3,6 +3,7 @@
 
 mod told;
 
+use crate::answer::Wrong;
 use crate::phrase::few;
 use crate::save::moment;
 use crate::source::Source;
@@ -43,7 +44,7 @@ struct Own<'a> {
 /// Judge what stands in the middle of the first of these `shots`. Of what the library has only
 /// the details for things that are made and the wheels are: the rest one buys, and here are
 /// pictures of it.
-pub fn making(source: &Source, shots: Vec<usize>, cache: Cache) -> Result<Making, String> {
+pub fn making(source: &Source, shots: Vec<usize>, cache: Cache) -> Result<Making, Wrong> {
     let film = &source.film;
     let mut made = Making { judged: vec![], faults: vec![] };
     let Some((shot, t)) = moment(film, shots, None) else { return Ok(made) };

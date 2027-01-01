@@ -13,6 +13,7 @@ mod example;
 mod film;
 mod flight;
 mod help;
+mod json;
 mod light;
 mod making;
 mod memory;
@@ -30,9 +31,10 @@ mod window;
 mod source;
 mod words;
 
-use answer::{Answer, End, Told};
+use answer::{ended, Answer, End, Told, Wrong};
 use args::Args;
 use em_base::simd::{fits, BUILT_FOR};
+use json::Kept;
 use std::io::Write;
 
 /// Room for what calls itself, as deep as things are put into one another in a
@@ -46,28 +48,24 @@ const TOO_OLD: &[u8] = b"this em needs a processor with AVX2 and FMA, which this
 fn main() {
     if !fits() {
         let _ = std::io::stderr().write_all(TOO_OLD);
-        std::process::exit(1);
+        std::process::exit(2);
     }
-    let done = std::thread::Builder::new().stack_size(STACK).spawn(all).map_err(|e| e.to_string()).and_then(|t| t.join().expect("ends by itself"));
-    match done {
-        Ok(End::Good) => {}
-        Ok(End::Found) => std::process::exit(1),
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    }
+    let done = std::thread::Builder::new().stack_size(STACK).spawn(all).map(|t| t.join().expect("ends by itself"));
+    std::process::exit(done.unwrap_or_else(|e| {
+        show(Told::Remark(&e.to_string()));
+        2
+    }));
 }
 
 /// Where all comes out that is told: what was asked for on one stream, the rest on the other.
 fn show(told: Told) {
-    match told {
-        // A reader that has stopped listening is not an error.
-        Told::Line(text) => drop(writeln!(std::io::stdout(), "{text}")),
-        Told::Remark(text) | Told::Progress(text) => eprintln!("{text}"),
-        // Whoever types a command knows where its files go.
-        Told::File(_) => {}
-    }
+    // A reader that has stopped listening is not an error.
+    let _ = match told {
+        Told::Line(text) => writeln!(std::io::stdout(), "{text}"),
+        Told::Remark(text) | Told::Progress(text) => writeln!(std::io::stderr(), "{text}"),
+        // Whoever types a command knows where its files go, and reads the rest in the lines.
+        Told::File(_) | Told::Fact(..) | Told::Item(..) => Ok(()),
+    };
 }
 
 /// Memory that a picture needs is asked for once and kept: an allocator that has
@@ -79,21 +77,40 @@ fn keep_memory() {
     }
 }
 
+/// Do what was asked for and show it, and give back the number that says how it ended.
 #[inline(never)]
-fn all() -> Result<End, String> {
+fn all() -> i32 {
     keep_memory();
-    let answer = Answer::to(&show);
-    let mut words = std::env::args().skip(1).peekable();
-    if words.peek().is_some_and(|w| ["--version", "-V", "version"].contains(&w.as_str())) {
-        // Ready-built ones say what they were made of.
-        let commit = option_env!("EM_COMMIT").and_then(|c| c.get(..7)).map_or(String::new(), |c| format!(" of commit {c}"));
-        answer.line(format!("em {}{commit}, built for {}", env!("CARGO_PKG_VERSION"), BUILT_FOR.0));
-        return Ok(End::Good);
-    }
-    run(&Args::parse(words)?, &answer)
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    // Whoever wants JSON gets it even if nothing else on the line is understood.
+    let end = if words.iter().any(|w| w == "--json") {
+        let kept = Kept::default();
+        let end = asked(words, &Answer::to(&|told| if let Told::Progress(_) = told { show(told) } else { kept.keep(told) }));
+        show(Told::Line(&kept.whole(&end).to_string()));
+        end
+    } else {
+        let end = asked(words, &Answer::to(&show));
+        if let Err(e) = &end {
+            show(Told::Remark(&e.to_string()));
+        }
+        end
+    };
+    ended(&end).0
 }
 
-fn run(args: &Args, answer: &Answer) -> Result<End, String> {
+fn asked(words: Vec<String>, answer: &Answer) -> Result<End, Wrong> {
+    if words.first().is_some_and(|w| ["--version", "-V", "version"].contains(&w.as_str())) {
+        // Ready-built ones say what they were made of.
+        let commit = option_env!("EM_COMMIT").and_then(|c| c.get(..7)).map_or(String::new(), |c| format!(" of commit {c}"));
+        let version = format!("em {}{commit}, built for {}", env!("CARGO_PKG_VERSION"), BUILT_FOR.0);
+        answer.line(&version);
+        answer.fact("version", version);
+        return Ok(End::Good);
+    }
+    run(&Args::parse(words.into_iter())?, answer)
+}
+
+fn run(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     if !BUILT_FOR.1 && args.command.option("spp").is_some() {
         answer.remark(format!("this em is built for {}, which makes it about half as fast: use a ready-built one, or RUSTFLAGS=\"-C target-cpu=native\"", BUILT_FOR.0));
     }

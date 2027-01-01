@@ -75,7 +75,7 @@ fn ended(status: &ExitStatus, said: &str) -> End {
         _ if said.contains("memory allocation of") => End::Full,
         _ if said.contains("panicked at") => End::Broken,
         (Some(0), _) => End::Content,
-        (Some(1), _) => End::Told,
+        (Some(1..=3), _) => End::Told,
         (None, Some(XCPU)) => End::Endless,
         (None, Some(KILL)) => End::Killed,
         _ => End::Broken,

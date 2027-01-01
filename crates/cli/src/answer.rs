@@ -2,9 +2,13 @@
 //! and only `main` knows that this is somebody before two streams. Another may keep what is
 //! told and hand it on in one piece.
 
+use crate::json::Json;
+use em_lang::Error;
+use std::fmt::{self, Display, Formatter};
 use std::path::Path;
 
-/// Something that is told: a text of one or more lines, without the end of the last, or a file.
+/// Something that is told: a text of one or more lines, without the end of the last, a file, or
+/// what the lines say as a program wants to have it.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Told<'a> {
     /// What was asked for.
@@ -15,6 +19,10 @@ pub enum Told<'a> {
     Progress(&'a str),
     /// This file is written.
     File(&'a Path),
+    /// This is so: `width`, 960.
+    Fact(&'static str, &'a Json),
+    /// One more of these: `things`, a mug and all about it.
+    Item(&'static str, &'a Json),
 }
 
 /// How a command ended that could do what it was asked for.
@@ -23,6 +31,45 @@ pub enum End {
     Good,
     /// Something is wrong with the film, and all of it has been told.
     Found,
+}
+
+/// Why a command could not do what it was asked for.
+#[derive(Debug, PartialEq)]
+pub enum Wrong {
+    /// The film, as it is told and by the places where there are any.
+    Film { told: String, errors: Vec<Error> },
+    /// What was asked for, or something is not there that it takes.
+    Command(String),
+}
+
+impl Wrong {
+    /// One error per line, each with its place.
+    pub fn film(file: &str, errors: Vec<Error>) -> Wrong {
+        Wrong::Film { told: errors.iter().map(|e| format!("{file}:{e}")).collect::<Vec<_>>().join("\n"), errors }
+    }
+}
+
+impl From<String> for Wrong {
+    fn from(told: String) -> Wrong {
+        Wrong::Command(told)
+    }
+}
+
+impl Display for Wrong {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        let (Wrong::Film { told, .. } | Wrong::Command(told)) = self;
+        f.write_str(told)
+    }
+}
+
+/// How that is told to other programs: as a number when `em` ends, and in a word.
+pub fn ended(end: &Result<End, Wrong>) -> (i32, &'static str) {
+    match end {
+        Ok(End::Good) => (0, "good"),
+        Err(Wrong::Film { .. }) => (1, "film"),
+        Err(Wrong::Command(_)) => (2, "command"),
+        Ok(End::Found) => (3, "found"),
+    }
 }
 
 /// The way to whoever asked. Everything goes along it at once and in order, from any thread.
@@ -45,6 +92,12 @@ impl<'a> Answer<'a> {
     }
     pub fn file(&self, path: impl AsRef<Path>) {
         (self.hears)(Told::File(path.as_ref()));
+    }
+    pub fn fact(&self, name: &'static str, value: impl Into<Json>) {
+        (self.hears)(Told::Fact(name, &value.into()));
+    }
+    pub fn item(&self, name: &'static str, value: impl Into<Json>) {
+        (self.hears)(Told::Item(name, &value.into()));
     }
 }
 
@@ -69,12 +122,16 @@ mod tests {
                 w => w.into(),
             });
             let (args, kept) = (Args::parse(words).unwrap(), Mutex::new(vec![]));
-            let keep = |told: Told| kept.lock().unwrap().push(match told {
-                Told::Line(text) => format!("line {text}"),
-                Told::Remark(text) => format!("remark {text}"),
-                Told::Progress(text) => format!("progress {text}"),
-                Told::File(path) => format!("file {}", path.strip_prefix(&dir).unwrap().display()),
-            });
+            let keep = |told: Told| {
+                let told = match told {
+                    Told::Line(text) => format!("line {text}"),
+                    Told::Remark(text) => format!("remark {text}"),
+                    Told::Progress(text) => format!("progress {text}"),
+                    Told::File(path) => format!("file {}", path.strip_prefix(&dir).unwrap().display()),
+                    Told::Fact(..) | Told::Item(..) => return,
+                };
+                kept.lock().unwrap().push(told);
+            };
             let end = (args.command.run)(&args, &Answer::to(&keep));
             (end, kept.into_inner().unwrap())
         };
@@ -84,7 +141,7 @@ mod tests {
         let (end, told) = asked("void\nbox 10 at 0,0,0\nshot 1s 50mm on box ev -5", "check FILM");
         assert!(end == Ok(End::Found) && told.last().unwrap() == "line 1 problem", "{end:?} {told:?}");
         let (end, told) = asked(&format!("{good}\nshot 1s on nothing"), "check FILM");
-        assert!(end.unwrap_err().contains("film.em:4:9 unknown object 'nothing'") && told[1].starts_with("line shot 1, 0-1 s: "), "{told:?}");
+        assert!(end.unwrap_err().to_string().contains("film.em:4:9 unknown object 'nothing'") && told[1].starts_with("line shot 1, 0-1 s: "), "{told:?}");
         let (end, told) = asked(good, "save FILM OUT");
         assert!(end == Ok(End::Good) && told[..2] == ["file box.obj", "file box.mtl"] && told[2].starts_with("line ") && told.len() == 3, "{end:?} {told:?}");
         let (end, told) = asked("void\nbox 10 at 0,0,0\nshot 1s 50mm on box ev -5", "look FILM --size 32 --spp .25 -o OUT");

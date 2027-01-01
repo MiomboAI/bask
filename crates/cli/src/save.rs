@@ -1,8 +1,9 @@
 //! `em save`: what stands in a film as a model for other programs, by its
 //! triangles or by its true faces, or a cut through it as a drawing.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
+use crate::json::{lengths, Json};
 use crate::phrase::{bytes, few, length, many, percent, size};
 use crate::sheet::moments;
 use crate::source::Source;
@@ -46,10 +47,10 @@ pub fn moment(film: &Film, shots: Vec<usize>, at: Option<f32>) -> Option<(usize,
     (!film.shots[shot].card).then(|| (shot, times[0].clamp(0.0, film.shots[shot].dur)))
 }
 
-pub fn save(args: &Args, answer: &Answer) -> Result<End, String> {
+pub fn save(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let out = &args.words[1];
     match kind(out)? {
-        Kind::Model(_) | Kind::Exact if args.on("cut") => Err(format!("{out}: --cut is for .svg, .dxf and .pdf")),
+        Kind::Model(_) | Kind::Exact if args.on("cut") => Err(format!("{out}: --cut is for .svg, .dxf and .pdf").into()),
         Kind::Model(format) => whole(args, answer, out, format),
         Kind::Exact => exact(args, answer, out),
         Kind::Drawing(drawing) => cut(args, answer, out, drawing),
@@ -58,7 +59,7 @@ pub fn save(args: &Args, answer: &Answer) -> Result<End, String> {
 
 /// What stands in the film at the moment that is asked for, or the one thing of
 /// it, and what of the rest is no body and so left out.
-fn stands(args: &Args, out: &str) -> Result<(Model, Vec<String>), String> {
+fn stands(args: &Args, out: &str) -> Result<(Model, Vec<String>), Wrong> {
     let source = Source::open(args)?;
     let film = &source.film;
     let nothing = || format!("{}: only letters are there at that moment, and nothing to save", args.file());
@@ -84,17 +85,17 @@ fn stands(args: &Args, out: &str) -> Result<(Model, Vec<String>), String> {
     };
     if model.triangles() == 0 {
         let only = if besides.is_empty() { String::new() } else { format!(", only {}", besides.join(", ")) };
-        return Err(format!("{}: nothing with a body is there at that moment{only}", args.file()));
+        return Err(format!("{}: nothing with a body is there at that moment{only}", args.file()).into());
     }
     Ok((model, besides))
 }
 
-fn whole(args: &Args, answer: &Answer, out: &str, format: &Format) -> Result<End, String> {
+fn whole(args: &Args, answer: &Answer, out: &str, format: &Format) -> Result<End, Wrong> {
     let (model, besides) = stands(args, out)?;
     let triangles = format.triangles(&model);
     if triangles > MOST {
         let other = if format.shares { "" } else { "; a .glb has copies only once" };
-        return Err(format!("{out}: {} triangles are too many, {} is the most: take one thing with --only NAME{other}", many(triangles), many(MOST)));
+        return Err(format!("{out}: {} triangles are too many, {} is the most: take one thing with --only NAME{other}", many(triangles), many(MOST)).into());
     }
     let mut written = write(Path::new(out), &(format.write)(&model), answer)?;
     let mut also = String::new();
@@ -105,36 +106,42 @@ fn whole(args: &Args, answer: &Answer, out: &str, format: &Format) -> Result<End
     }
     let count = counted(model.placed().count(), "part");
     answer.line(format!("{out}{also}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), size(&model.bounds().size().to_array()), bytes(written), (format.unit)(&model), without(&besides)));
+    facts(answer, &model.bounds().size().to_array(), written, &(format.unit)(&model), model.placed().count(), besides);
+    answer.fact("triangles", model.triangles());
     if !format.joins {
-        unsound(&model).iter().for_each(|line| answer.line(format!("  {line}")));
+        tell_unsound(answer, &model);
     }
     Ok(End::Good)
 }
 
 /// By the true faces of everything.
-fn exact(args: &Args, answer: &Answer, out: &str) -> Result<End, String> {
+fn exact(args: &Args, answer: &Answer, out: &str) -> Result<End, Wrong> {
     let (model, besides) = stands(args, out)?;
     let exact = Exact::new(&model);
     let [faces, round, smooth] = exact.faces();
     if faces > FACES {
-        return Err(format!("{out}: {} faces are too many, {} is the most: take one thing with --only NAME, or a .3mf", many(faces), many(FACES)));
+        return Err(format!("{out}: {} faces are too many, {} is the most: take one thing with --only NAME, or a .3mf", many(faces), many(FACES)).into());
     }
     let written = write(Path::new(out), &step(&exact), answer)?;
     let count = counted(model.placed().count(), "part");
-    let smooth = if smooth > 0 { format!(" and {} free-form", many(smooth)) } else { String::new() };
-    answer.line(format!("{out}: {count}, {}, {} of them round{smooth}, {}, {}; in mm{}", counted(faces, "face"), many(round), size(&model.bounds().size().to_array()), bytes(written), without(&besides)));
-    unsound(&model).iter().for_each(|line| answer.line(format!("  {line}")));
+    let free = if smooth > 0 { format!(" and {} free-form", many(smooth)) } else { String::new() };
+    answer.line(format!("{out}: {count}, {}, {} of them round{free}, {}, {}; in mm{}", counted(faces, "face"), many(round), size(&model.bounds().size().to_array()), bytes(written), without(&besides)));
+    facts(answer, &model.bounds().size().to_array(), written, "mm", model.placed().count(), besides);
+    for (name, n) in [("faces", faces), ("round", round), ("freeform", smooth)] {
+        answer.fact(name, n);
+    }
+    tell_unsound(answer, &model);
     Ok(End::Good)
 }
 
 /// A cut at the height that is asked for, or half way up.
-fn cut(args: &Args, answer: &Answer, out: &str, drawing: &Drawing) -> Result<End, String> {
+fn cut(args: &Args, answer: &Answer, out: &str, drawing: &Drawing) -> Result<End, Wrong> {
     let (model, besides) = stands(args, out)?;
     let reach = model.bounds();
     let at = args.length("cut").unwrap_or_else(|| reach.center().y);
     let cut = Cut::new(&model, at as f64);
     if cut.parts.is_empty() {
-        return Err(format!("{}: nothing to cut at {}, all of it is between {} and {}", args.file(), length(&[at]), length(&[reach.lo.y]), length(&[reach.hi.y])));
+        return Err(format!("{}: nothing to cut at {}, all of it is between {} and {}", args.file(), length(&[at]), length(&[reach.lo.y]), length(&[reach.hi.y])).into());
     }
     let written = write(Path::new(out), &(drawing.write)(&cut), answer)?;
     let curves: Vec<&Curve> = cut.parts.iter().flat_map(|p| &p.curves).collect();
@@ -143,7 +150,29 @@ fn cut(args: &Args, answer: &Answer, out: &str, drawing: &Drawing) -> Result<End
     let [lo, hi] = cut.bounds();
     let sides = [hi[0] - lo[0], hi[1] - lo[1]].map(|v| v as f32);
     answer.line(format!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", counted(cut.parts.len(), "part"), size(&sides), bytes(written), length(&[at]), without(&besides)));
+    facts(answer, &sides, written, "mm", cut.parts.len(), besides);
+    answer.fact("outlines", curves.len());
+    answer.fact("round", circles);
+    answer.fact("cut", lengths(&[at]));
     Ok(End::Good)
+}
+
+/// What there is to say of every file.
+fn facts(answer: &Answer, size: &[f32], bytes: usize, unit: &str, parts: usize, without: Vec<String>) {
+    answer.fact("size", lengths(size));
+    answer.fact("bytes", bytes);
+    answer.fact("unit", unit);
+    answer.fact("parts", parts);
+    if !without.is_empty() {
+        answer.fact("without", without.into_iter().collect::<Json>());
+    }
+}
+
+fn tell_unsound(answer: &Answer, model: &Model) {
+    for line in unsound(model) {
+        answer.line(format!("  {line}"));
+        answer.item("notes", line);
+    }
 }
 
 /// Where the file lies that belongs to `out`: the model says how it is called.

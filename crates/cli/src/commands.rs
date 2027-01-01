@@ -2,7 +2,7 @@
 //! command lines are read by it, `em help` prints it, and what does not fit is
 //! answered from it.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, PLANE, SECOND, SECONDS, SIDE, SIZE, WHOLE};
 use crate::{bench, card, check, example, film, help, light, save, sheet, sound, words};
 use em_lang::hint;
@@ -14,7 +14,7 @@ pub struct Command {
     pub does: &'static str,
     pub options: &'static [Opt],
     pub example: &'static str,
-    pub run: fn(&Args, &Answer) -> Result<End, String>,
+    pub run: fn(&Args, &Answer) -> Result<End, Wrong>,
 }
 
 /// What stands behind a command without a dash.
@@ -54,6 +54,7 @@ impl Opt {
     }
 }
 
+const JSON: Opt = Opt::switch("json", "as JSON: em help json");
 const SHOT: Opt = Opt::new("shot", WHOLE, "only this shot, counted from 1");
 const THREADS: Opt = Opt::new("threads", WHOLE, "how many processors to use; otherwise EM_THREADS or all");
 
@@ -64,13 +65,13 @@ pub const COMMANDS: &[Command] = &[
         does: "the language on one page, or more about a topic",
         options: &[],
         example: "em card physics",
-        run: card::card,
+        run: |args, answer| Ok(card::card(args, answer)?),
     },
     Command {
         name: "words",
         takes: Takes::Any("NAME"),
         does: "every thing, material, light and place there is, or what one of them is and takes",
-        options: &[],
+        options: &[JSON],
         example: "em words mug dusty study",
         run: words::words,
     },
@@ -90,6 +91,7 @@ pub const COMMANDS: &[Command] = &[
             Opt::switch("make", "also what about each thing cannot be made or will break, metal milled and plastic or plain colour printed: walls, holes, gaps, loose bits, overhang, inner corners"),
             SHOT,
             THREADS,
+            JSON,
         ],
         example: "em check film.em",
         run: check::check,
@@ -99,16 +101,17 @@ pub const COMMANDS: &[Command] = &[
         takes: Takes::One("FILE"),
         does: "one picture (PNG) of the middle of every shot, or of the moments asked for; --plain: only shapes",
         options: &[
-            Opt::new("at", SECONDS, "these seconds of the film, or with --shot of the shot"),
+            Opt::new("at", SECONDS, "these seconds of the film, or of the --shot"),
             SHOT,
-            Opt::new("size", SIZE, "of every moment; otherwise 960 wide, or 1600 shared by those side by side"),
+            Opt::new("size", SIZE, "of every moment; otherwise 960 wide, or 1600 shared side by side"),
             Opt::new("spp", PATHS, "paths of light per pixel, .25 .5 .75 or whole: more are cleaner and slower").or("24"),
             Opt::new("zoom", PART, "the middle K times as large, or what is X right and Y above, in halves of the picture"),
             Opt::switch("raw", "with its noise"),
             Opt::switch("quick", "a sketch; --spp .25 for haze, flames, much glass or grass"),
-            Opt::new("exact", WHOLE, "a reference: no filter, no shortcuts, other random numbers for every N"),
+            Opt::new("exact", WHOLE, "a reference: no filter, no shortcuts, other noise for every N"),
             Opt::new("o", FILE, "where to write it").or("look.png"),
             THREADS,
+            JSON,
             Opt::switch("plain", "shapes without light, at once; so are these:"),
             Opt::switch("views", "from four sides, without the place"),
             Opt::new("from", SIDE, "front back left right top bottom corner"),
@@ -141,6 +144,7 @@ pub const COMMANDS: &[Command] = &[
             Opt::new("o", FILE, "where to write it").or("out.mp4"),
             Opt::switch("apart", "one stage at a time, to tell the processor time of each"),
             THREADS,
+            JSON,
         ],
         example: "em render film.em --size 640 --draft -o film.mp4",
         run: film::render,
@@ -155,6 +159,7 @@ pub const COMMANDS: &[Command] = &[
             Opt::new("at", SECOND, "this second of the film, or of the shot if --shot is given; otherwise the middle of the first shot"),
             SHOT,
             THREADS,
+            JSON,
         ],
         example: "em save film.em mug.glb --only mug",
         run: save::save,

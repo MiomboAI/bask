@@ -1,5 +1,6 @@
 //! The film a command works on, and what is wrong with it.
 
+use crate::answer::Wrong;
 use crate::args::Args;
 use em_lang::{Error, Film};
 
@@ -9,17 +10,18 @@ pub struct Source {
 }
 
 impl Source {
-    pub fn open(args: &Args) -> Result<Source, String> {
-        let film = Film::compile(&args.source()?).map_err(|e| list(args.file(), &e))?;
+    pub fn open(args: &Args) -> Result<Source, Wrong> {
+        let film = Film::compile(&args.source()?).map_err(|e| Wrong::film(args.file(), e))?;
         if film.is_blank() {
-            return Err(format!("{}: there is nothing in it to be filmed; say what there is and for how long, as in 'mug' and, on a line of its own, 'shot 4s'", args.file()));
+            let told = format!("{}: there is nothing in it to be filmed; say what there is and for how long, as in 'mug' and, on a line of its own, 'shot 4s'", args.file());
+            return Err(Wrong::Film { told, errors: vec![] });
         }
         Ok(Source { file: args.file().into(), film })
     }
 
     #[cfg(test)]
     pub fn of(text: &str) -> Source {
-        Source { file: "film.em".into(), film: Film::compile(text).unwrap_or_else(|e| panic!("{}", list("film.em", &e))) }
+        Source { file: "film.em".into(), film: Film::compile(text).unwrap_or_else(|e| panic!("{}", Wrong::film("film.em", e))) }
     }
 
     /// The shots asked for: one, or all.
@@ -35,13 +37,8 @@ impl Source {
 
     /// Something stopped one shot: say everything that is wrong with the
     /// film, so that it can be put right in one go.
-    pub fn report(&self, errors: Vec<Error>) -> String {
+    pub fn report(&self, errors: Vec<Error>) -> Wrong {
         let all = self.film.proofread();
-        list(&self.file, if all.is_empty() { &errors } else { &all })
+        Wrong::film(&self.file, if all.is_empty() { errors } else { all })
     }
-}
-
-/// One error per line, each with its place.
-pub fn list(file: &str, errors: &[Error]) -> String {
-    errors.iter().map(|e| format!("{file}:{e}")).collect::<Vec<_>>().join("\n")
 }

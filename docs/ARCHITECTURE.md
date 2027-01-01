@@ -779,12 +779,18 @@ what solids share a single time.
 `commands` is the table of what there is, `args` reads a command line by it, and each
 command is a function in a file of its own. None of them prints. They tell an
 `Answer` what they have to say while they work, and each piece says what it is: a line
-that was asked for, a remark beside it, progress that nobody needs later, or a file that
-has been written. They end well, or with something found that is wrong with the film and
-has been told, or with an error in words. `main` shows it all, lines on one stream and the
-rest on the other; whoever else runs a command can keep what is told and give it back.
-Pieces go out at once and in order, so a long rendering is not silent, and what was told
-before a mistake came up is not lost.
+that was asked for, a remark beside it, progress that nobody needs later, a file that has
+been written, or what the lines say once more as numbers and names for a program. `main`
+shows it all, lines on one stream and the rest on the other; whoever else runs a command
+can keep what is told and give it back. Pieces go out at once and in order, so a long
+rendering is not silent, and what was told before a mistake came up is not lost.
+
+A command ends well (`em` with 0), or with something found that looks wrong (3), or it
+could not be done because of the film (1) or of what was asked for (2). `answer::ended`
+is the only place that knows these numbers. With `--json`, `json` keeps all that is told
+and writes it at the end as one object on one line; its names are in `em help json`, and
+a test holds the two together. An error in a film has its place there, as the language
+gives it. What ffmpeg complains of is caught and told as a remark.
 
 ## Working on it
 

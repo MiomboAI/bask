@@ -1,41 +1,39 @@
 //! The soundtrack: joined to a rendered film, or alone with `em hear`.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
-use crate::encode::Format;
+use crate::encode::{Ffmpeg, Format};
 use crate::phrase::short;
 use crate::source::Source;
 use em_lang::Cache;
 use em_scene::sound::Voice;
 use em_sound::{mix, Stereo, Track, RATE};
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// Add the soundtrack to the video file `path`, leaving the picture as it is.
-pub fn join(path: &str, format: &Format, track: Track) -> Result<(), String> {
+pub fn join(path: &str, format: &Format, track: Track, answer: &Answer) -> Result<(), String> {
     if track.cues.is_empty() {
         return Ok(());
     }
     let sound = mix(&track);
     let whole = format!("{path}.joined.{}", format.ending);
-    let mut ff = Command::new("ffmpeg")
+    let mut command = Command::new("ffmpeg");
+    command
         .args(["-y", "-loglevel", "error", "-i", path])
         .args(["-f", "f32le", "-ar", &(RATE as u32).to_string(), "-ac", "2", "-i", "-"])
         .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy"])
         .args(format.sound)
-        .arg(&whole)
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot start ffmpeg: {e}"))?;
+        .arg(&whole);
+    let mut ffmpeg = Ffmpeg::start(&mut command)?;
     let bytes: Vec<u8> = sound.l.iter().zip(&sound.r).flat_map(|(l, r)| [*l, *r]).flat_map(f32::to_le_bytes).collect();
-    ff.stdin.take().expect("piped").write_all(&bytes).map_err(|e| format!("ffmpeg stopped: {e}"))?;
-    match ff.wait() {
-        Ok(s) if s.success() => std::fs::rename(&whole, path).map_err(|e| format!("{path}: {e}")),
-        _ => Err("ffmpeg could not add the sound".into()),
+    ffmpeg.give(&bytes, answer)?;
+    if !ffmpeg.end(answer) {
+        return Err("ffmpeg could not add the sound".into());
     }
+    std::fs::rename(&whole, path).map_err(|e| format!("{path}: {e}"))
 }
 
-pub fn hear(args: &Args, answer: &Answer) -> Result<End, String> {
+pub fn hear(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let source = Source::open(args)?;
     let film = &source.film;
     let mut track = Track { fade: film.fades(), ..Track::default() };

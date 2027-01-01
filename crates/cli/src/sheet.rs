@@ -1,10 +1,11 @@
 //! `em look`: a few moments of a film as one picture.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
 use crate::bench::go_near;
 use crate::clock::Clock;
 use crate::flight::Flown;
+use crate::json::{object, rounded};
 use crate::memory;
 use crate::metering::{Metered, Moments, SKETCHED, TRACED};
 use crate::phrase::short;
@@ -203,7 +204,7 @@ impl Order<'_> {
     }
 }
 
-pub fn look(args: &Args, answer: &Answer) -> Result<End, String> {
+pub fn look(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let source = Source::open(args)?;
     let film = &source.film;
     let moments = moments(film, source.shots(args)?, args.list("at"));
@@ -218,7 +219,7 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, String> {
     let part = args.list("zoom").unwrap_or_default();
     let quick = args.on("quick");
     if let Some(other) = ["spp", "raw", "exact"].into_iter().find(|o| quick && args.on(o)) {
-        return Err(format!("--quick finds its own way to a picture: leave out --{other}"));
+        return Err(format!("--quick finds its own way to a picture: leave out --{other}").into());
     }
     let mut sheet = Sheet::new(count, cols, size);
     let mut advised = HashSet::new();
@@ -261,7 +262,9 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, String> {
             }
         };
         for (f, shown) in order.frames.iter().zip(shown) {
-            let moment = format!("shot {} at {} s", s + 1, short(from + *f as f32 / film.fps));
+            let t = from + *f as f32 / film.fps;
+            let moment = format!("shot {} at {} s", s + 1, short(t));
+            answer.item("pictures", object([("shot", (s + 1).into()), ("seconds", rounded(t))]));
             for r in shown.remarks.iter().take(REMARKS).filter(|_| filmed) {
                 // What to make of it is told once. Only what is a mistake for
                 // certain is marked as one.
@@ -275,6 +278,9 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, String> {
     let out = args.get("o").expect("has a default");
     sheet.write(out)?;
     answer.file(out);
+    let (wide, high) = sheet.size();
+    answer.fact("width", wide);
+    answer.fact("height", high);
     answer.line(format!("{out} {} of the {}", sheet.told(), if args.on("shot") { "shot" } else { "film" }));
     Ok(End::Good)
 }

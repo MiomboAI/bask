@@ -1,8 +1,9 @@
 //! `em look --plain`: the shapes of a film at a glance, without its light, as its camera sees them or from their sides.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
 use crate::bench::go_near;
+use crate::json::{lengths, object, rounded, Json};
 use crate::memory;
 use crate::page::Page;
 use crate::phrase::{short, size};
@@ -25,22 +26,24 @@ pub fn is_asked(args: &Args) -> bool {
 }
 
 /// Show some moments of each of these shots of a film.
-pub fn look(args: &Args, answer: &Answer, source: &Source, moments: Vec<(usize, Vec<f32>)>) -> Result<End, String> {
+pub fn look(args: &Args, answer: &Answer, source: &Source, moments: Vec<(usize, Vec<f32>)>) -> Result<End, Wrong> {
     let own = OWN.iter().find(|o| args.on(o)).expect("it is asked for");
     if let Some(o) = LIT.iter().find(|o| args.on(o)) {
-        return Err(format!("--{o} says how the light is worked out, and --{own} does without"));
+        return Err(format!("--{o} says how the light is worked out, and --{own} does without").into());
     }
     let sides = match args.get("from") {
-        Some(_) if args.on("views") => return Err("--views shows four sides, --from one: which of the two?".into()),
+        Some(_) if args.on("views") => return Err("--views shows four sides, --from one: which of the two?".to_string().into()),
         Some(side) => vec![Side::named(side).expect("it was read")],
         None if args.on("views") => FOUR.into(),
         None => vec![],
     };
-    let page = page(source, args, &sides, moments)?;
+    let page = page(source, args, answer, &sides, moments)?;
     let out = args.get("o").expect("has a default");
-    let told = page.told();
+    let (told, (wide, high)) = (page.told(), page.size());
     std::fs::File::create(out).and_then(|file| page.write(file)).map_err(|e| format!("{out}: {e}"))?;
     answer.file(out);
+    answer.fact("width", wide);
+    answer.fact("height", high);
     let names: Vec<_> = sides.iter().map(|s| s.name()).collect();
     let from = if sides.is_empty() { String::new() } else { format!(" from {}", names.join(", ")) };
     answer.line(format!("{out} {told} of the {}{from}: shapes only, not its light", if args.on("shot") { "shot" } else { "film" }));
@@ -48,7 +51,7 @@ pub fn look(args: &Args, answer: &Answer, source: &Source, moments: Vec<(usize, 
 }
 
 /// All these moments, from such `sides` or as the camera has them.
-fn page(source: &Source, args: &Args, sides: &[Side], moments: Vec<(usize, Vec<f32>)>) -> Result<Page, String> {
+fn page(source: &Source, args: &Args, answer: &Answer, sides: &[Side], moments: Vec<(usize, Vec<f32>)>) -> Result<Page, Wrong> {
     let film = &source.film;
     let count = moments.iter().map(|m| m.1.len()).sum::<usize>();
     let cols = (count as f32).sqrt().ceil() as usize;
@@ -69,6 +72,8 @@ fn page(source: &Source, args: &Args, sides: &[Side], moments: Vec<(usize, Vec<f
         let from = if args.on("shot") { 0.0 } else { film.before(s) };
         for t in times {
             let t = ((t * film.fps) as usize).min(film.frames(s) - 1) as f32 / film.fps;
+            // Seen by the camera things have no size that the picture shows.
+            let mut sides_told = Json::List(vec![]);
             let mut shown = format!("shot {} at {} s", s + 1, short(from + t));
             let painters = if sides.is_empty() {
                 let view = |scene: &Scene| {
@@ -98,15 +103,17 @@ fn page(source: &Source, args: &Args, sides: &[Side], moments: Vec<(usize, Vec<f
                 let shapes = film.bare(s, t, &mut cache, sees).map_err(|e| source.report(e))?;
                 let of = of(&shapes.scene);
                 if of.all.is_empty() {
-                    return Err(format!("shot {} has nothing in it but a place; --plain shows that", s + 1));
+                    return Err(format!("shot {} has nothing in it but a place; --plain shows that", s + 1).into());
                 }
                 shown = format!("{shown} ({})", size(&of.all.size().to_array()));
+                sides_told = lengths(&of.all.size().to_array());
                 memory::holds_things(of.weight(&shapes.scene))?;
                 let names = if args.on("names") { shapes.things() } else { vec![] };
                 of.painters(&shapes.scene, &style(plane(args, s, of.all.center(), || of.all)?), &names)
             };
             page.moments.push(painters);
             page.shows.push(shown);
+            answer.item("pictures", object([("shot", (s + 1).into()), ("seconds", rounded(from + t)), ("size", sides_told)]));
         }
     }
     Ok(page)
@@ -136,7 +143,7 @@ mod tests {
     /// The bytes of a page with some moments of a few shots, row by row, how large it is and what is told of it.
     fn painted(film: &str, moments: &[&[f32]], line: &str, sides: &[Side]) -> (Vec<u8>, (usize, usize), String) {
         let moments = moments.iter().enumerate().map(|(s, times)| (s, times.to_vec())).collect();
-        let page = page(&Source::of(film), &args(line), sides, moments).unwrap();
+        let page = page(&Source::of(film), &args(line), &Answer::to(&|_| ()), sides, moments).unwrap();
         let (size, told, mut all) = (page.size(), page.told(), vec![]);
         page.paint(|row| Ok(all.extend_from_slice(row))).unwrap();
         assert_eq!(all.len(), size.0 * size.1 * 3);
@@ -184,7 +191,7 @@ mod tests {
     #[test]
     fn a_cut_beside_everything_is_refused() {
         let film = Source::of("void\nbox 10 at 0,5,0\nshot 1s\n");
-        let told = |line: &str, sides: &[Side]| page(&film, &args(line), sides, vec![(0, vec![0.5])]).err();
+        let told = |line: &str, sides: &[Side]| page(&film, &args(line), &Answer::to(&|_| ()), sides, vec![(0, vec![0.5])]).err().map(|e| e.to_string());
         for sides in [&[][..], &FOUR] {
             for beside in ["y,300", "y,-2", "y,5", "x,51mm"] {
                 let e = told(&format!("look film.em --cut {beside} --size 64"), sides).unwrap();
@@ -198,7 +205,7 @@ mod tests {
 
     #[test]
     fn what_is_about_light_is_refused() {
-        let refused = |line: &str| look(&args(line), &Answer::to(&|_| ()), &Source::of("void\nbox 10\nshot 1s"), vec![]).unwrap_err();
+        let refused = |line: &str| look(&args(line), &Answer::to(&|_| ()), &Source::of("void\nbox 10\nshot 1s"), vec![]).unwrap_err().to_string();
         for o in ["--spp 4", "--raw", "--quick", "--exact 1"] {
             let e = refused(&format!("look film.em --views {o}"));
             assert!(e.starts_with(o.split(' ').next().unwrap()) && e.contains("--views does without"), "{e}");

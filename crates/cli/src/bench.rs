@@ -17,11 +17,10 @@
 //! `-o DIR` keeps what has been judged, the truth, and four times the
 //! difference.
 
-use crate::answer::{Answer, End};
+use crate::answer::{Answer, End, Wrong};
 use crate::args::Args;
 use crate::clock::Clock;
 use crate::metering::Metered;
-use crate::source::list;
 use crate::truth::References;
 use crate::window::Window;
 use em_base::{img, Xf, V3};
@@ -36,7 +35,7 @@ const W: usize = 384;
 const H: usize = 216;
 /// Exposed light, with mid grey at .18, from which on all is white.
 const WHITE: f32 = 8.0;
-pub fn bench(args: &Args, answer: &Answer) -> Result<End, String> {
+pub fn bench(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let dir = PathBuf::from(if args.file().is_empty() { "bench" } else { args.file() });
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("scenes"))
         .map_err(|e| format!("{}: {e}", dir.display()))?
@@ -57,14 +56,14 @@ pub fn bench(args: &Args, answer: &Answer) -> Result<End, String> {
     for f in &files {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         let src = std::fs::read_to_string(f).map_err(|e| e.to_string())?;
-        let film = Film::compile(&src).map_err(|e| list(&name, &e))?;
-        let mut stage = film.stage(0, Cache::default()).map_err(|e| list(&name, &e))?;
+        let film = Film::compile(&src).map_err(|e| Wrong::film(&name, e))?;
+        let mut stage = film.stage(0, Cache::default()).map_err(|e| Wrong::film(&name, e))?;
         let n = film.frames(0);
         // As many paths as a shot of a film has that shows this part so large.
         let times = part.first().map_or(1.0, |t| t * t);
         let paths = (n * W * H) as f32 * times * spp;
         let mut shot_cache = ShotCache::new(Some(still), paths as u64);
-        let e = Metered::new(&mut stage, n, W as f32 / H as f32, false, &mut shot_cache).map_err(|e| list(&name, &e))?.exposure;
+        let e = Metered::new(&mut stage, n, W as f32 / H as f32, false, &mut shot_cache).map_err(|e| Wrong::film(&name, e))?.exposure;
         let clock = Clock::default();
         let mut window = if args.on("alone") { Window::alone(n) } else { Window::new(n) };
         let (mut raw, mut scenes, mut judged) = (HashMap::new(), HashMap::new(), vec![]);
@@ -80,7 +79,7 @@ pub fn bench(args: &Args, answer: &Answer) -> Result<End, String> {
                 scenes.insert(f, scene);
                 Ok(clock.time("prepare", || Plate::new(&frame)))
             });
-            let (plates, mid) = around.map_err(|e: Vec<Error>| list(&name, &e))?;
+            let (plates, mid) = around.map_err(|e: Vec<Error>| Wrong::film(&name, e))?;
             let px = clock.time("denoise", || denoise(plates, mid));
             let scene = &scenes[&(n / 2 + k)];
             let truth = references.of(&format!("{name}{k}"), scene, answer)?;

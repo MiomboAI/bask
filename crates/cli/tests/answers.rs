@@ -1,0 +1,80 @@
+//! What other programs rely on: the number `em` ends with, and the names in its JSON.
+
+mod program;
+
+use program::{em, said};
+use std::path::PathBuf;
+use std::process::{Output, Stdio};
+
+/// Films of every kind, in a folder for one test.
+fn films(test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("em-answers-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in [("good.em", "mug on table\nshot 1s"), ("found.em", "ball 2 at 0\nball 2 at 1\nshot 1s"), ("bad.em", "mug\n  ball )\nshot 1s")] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    dir
+}
+
+fn run(dir: &PathBuf, line: &str) -> Output {
+    em().current_dir(dir).env("EM_THREADS", "2").args(line.split(' ')).output().expect("it starts")
+}
+
+const ENDS: [(&str, i32, &str); 12] = [
+    ("check good.em", 0, "good"),
+    ("check bad.em", 1, "film"),
+    ("check none.em", 2, "command"),
+    ("check good.em --shot 7", 2, "command"),
+    ("check found.em", 3, "found"),
+    ("look good.em --size 48 --plain -o a.png", 0, "good"),
+    ("look bad.em", 1, "film"),
+    ("save good.em a.stl", 0, "good"),
+    ("save good.em a.doc", 2, "command"),
+    ("words mug coffe zzzz", 0, "good"),
+    ("words --nonsense", 2, "command"),
+    ("render bad.em", 1, "film"),
+];
+
+#[test]
+fn the_end_tells_what_was_wrong() {
+    let dir = films("ends");
+    for (line, code, word) in ENDS {
+        let plain = run(&dir, line);
+        assert_eq!(plain.status.code(), Some(code), "em {line}: {plain:?}");
+        let json = run(&dir, &format!("{line} --json"));
+        let text = String::from_utf8(json.stdout).unwrap();
+        assert_eq!(json.status.code(), Some(code), "em {line} --json: {text}");
+        assert!(text.starts_with(&format!("{{\"end\":\"{word}\"")) && text.ends_with("}\n") && text.lines().count() == 1, "em {line} --json: {text}");
+        assert_eq!(text.contains("\"errors\":"), code == 1 || code == 2, "{text}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Whoever writes a program for the answers goes by that page.
+#[test]
+fn every_name_in_an_answer_is_explained() {
+    let dir = films("names");
+    let page = said(&["help", "json"]).1;
+    let explained: Vec<&str> = page.split(|c: char| !c.is_alphabetic()).collect();
+    let more = ["--version", "words", "words white oak", "save good.em a.step", "save good.em a.svg --cut 10", "look good.em --size 48 --from front -o a.png", "check good.em --make"];
+    for line in ENDS.iter().map(|e| e.0).chain(more) {
+        let text = String::from_utf8(run(&dir, &format!("{line} --json")).stdout).unwrap();
+        // A quote within a text has a stroke before it.
+        assert!(text.starts_with("{\"end\":"), "em {line} --json: {text}");
+        let names = text.split("\":").filter_map(|before| before.rsplit('"').next()).filter(|n| n.chars().all(|c| c.is_ascii_lowercase()));
+        let missing: Vec<&str> = names.filter(|n| !explained.contains(n)).collect();
+        assert!(missing.is_empty(), "em {line} --json has {missing:?}: {text}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nobody_has_to_listen() {
+    let dir = films("deaf");
+    for (line, code) in [("check bad.em", 1), ("check none.em", 2), ("check found.em", 3), ("look good.em --size 48 -o a.png", 0)] {
+        let mut child = em().current_dir(&dir).env("EM_THREADS", "2").args(line.split(' ')).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        drop((child.stdout.take(), child.stderr.take()));
+        assert_eq!(child.wait().unwrap().code(), Some(code), "em {line}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
