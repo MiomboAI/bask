@@ -281,6 +281,25 @@ fn what_covers_a_changing_shape_stays_where_it_grows() {
     }
 }
 
+/// A nose grows on a face: what stands on the cheeks has nothing to do with it.
+#[test]
+fn what_covers_a_shape_stays_where_nothing_changes() {
+    let src = "b = solid 9,9,16 min(len(p-(0,4.5,0))-3,max(len((p.x,p.y-4.5,0))-.6,abs(p.z-2.5-2*t)-1))\ncover 900 ball .05 on b gap -.2\nvoid\nshot 2s on b";
+    let film = Film::compile(src).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut stage = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut moved = [0, 0];
+    for frame in [6, 20, 34] {
+        let all = stage.scene(frame).unwrap_or_else(|e| panic!("{e:?}")).items;
+        for i in all.iter().filter(|i| i.shape.mesh.bounds().size().x < 0.5) {
+            let [open, close] = [0, i.xf.len() - 1].map(|k| i.xf[k].point(i.shape.mesh.bounds().center()));
+            if open.z < 2.0 {
+                moved[((close - open).len() > 0.02) as usize] += 1;
+            }
+        }
+    }
+    assert!(moved[0] > 1500 && moved[1] * 40 < moved[0], "{moved:?}");
+}
+
 #[test]
 fn shapes_and_materials_are_shared_between_copies() {
     let i = items("row 5 ball 2 matte color=red");

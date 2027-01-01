@@ -2,7 +2,7 @@
 //! bun, drops on a cold glass, studs in leather.
 
 use crate::group::Solid;
-use em_base::{hash, par, v3, Xf, V3};
+use em_base::{hash, par, v3, Aabb, Xf, V3};
 use em_geo::{Mesh, Ray, Shape};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
@@ -96,36 +96,31 @@ pub fn strewn(base: &Solid, reach: &[f32], keep: impl Fn(V3) -> f32, rnd: &mut i
 /// points at once.
 pub fn rooted(base: &Solid, reach: &[f32], keep: impl Fn(&[V3]) -> Vec<f32> + Sync, seed: u64) -> Vec<Option<Xf>> {
     // As many lines for each copy at a time, so often, and as many copies for one processor.
-    const LINES: u32 = 8;
+    const LINES: u32 = 48;
     const ROUNDS: u32 = 50;
     const SHARE: usize = 256;
+    const GRAZES: f32 = 0.5;
     let solids: Vec<(Arc<Shape>, Xf)> = base.group.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
     let area = |(s, xf): &(Arc<Shape>, Xf)| (0..s.mesh.tri.len()).map(|t| twice_area(&s.mesh, xf, t)).sum::<f32>();
     let areas: Vec<f32> = solids.iter().map(area).collect();
-    let all: f32 = areas.iter().sum();
     let own = |i: usize, line: u32, n: u32| {
         let copy = hash::combine(hash::combine(seed as u32, (seed >> 32) as u32), i as u32);
         hash::unit(hash::combine(hash::combine(copy, line), n))
     };
     // Where a line of copy `i` goes through the solid that it is for.
     let through = |i: usize, line: u32, out: &mut Vec<(V3, V3)>| {
-        let u = |n| own(i, line, n);
-        let mut left = u(0) * all;
-        let which = areas.iter().position(|a| {
-            left -= a;
-            left < 0.0
-        });
-        let Some((shape, xf)) = which.map(|k| &solids[k]) else { return };
-        let (middle, far) = (shape.bounds().center(), 0.5 * shape.bounds().size().len());
-        let (y, a, b) = (2.0 * u(1) - 1.0, TAU * u(2), TAU * u(3));
-        let flat = (1.0 - y * y).max(0.0).sqrt();
-        let d = v3(flat * a.cos(), y, flat * a.sin());
-        let (side, up) = d.basis();
-        let o = middle + (side * b.cos() + up * b.sin()) * (far * u(4).sqrt()) - d * (1.01 * far);
-        let mut ray = Ray { o, d, tmin: 0.0, tmax: 2.02 * far };
+        // Drawn by lot, in which a solid that grows takes lines from the others and moves no more.
+        let lot = |k: usize| -own(i, line, 8 + k as u32).max(1e-9).ln() / areas[k];
+        let Some(k) = (0..solids.len()).filter(|&k| areas[k] > 0.0).min_by(|&a, &b| lot(a).total_cmp(&lot(b))) else { return };
+        let (shape, xf) = &solids[k];
+        let Some(mut ray) = line_by(&shape.bounds(), [0, 1, 2, 3].map(|n| own(i, line, n))) else { return };
+        let (end, step) = (ray.tmax, 1e-4 * ray.tmax);
         while let (Some((u, v, t)), _) = shape.hit(&mut ray, 0.0) {
-            out.push(surface_at(&shape.mesh, xf, t as usize, u, v));
-            (ray.tmin, ray.tmax) = (ray.tmax + 1e-4 * far, 2.02 * far);
+            // What a line only grazes slides far along it when the surface gives way a little.
+            if ray.d.dot(shape.mesh.face_normal(t as usize, 1.0).norm()).abs() > GRAZES {
+                out.push(surface_at(&shape.mesh, xf, t as usize, u, v));
+            }
+            (ray.tmin, ray.tmax) = (ray.tmax + step, end);
         }
     };
     let mut spots = vec![None; reach.len()];
@@ -157,6 +152,25 @@ pub fn rooted(base: &Solid, reach: &[f32], keep: impl Fn(&[V3]) -> Vec<f32> + Sy
         }
     }
     spots
+}
+
+/// One of the lines that fill space evenly from all sides, told by four numbers from 0 to 1, or
+/// nothing if it passes `b` by. It is the same line wherever `b` lies and however it grows: of a
+/// lattice of parallels so far apart that no more than one meets `b`, the nearest. Only what
+/// outgrows that distance, a power of four, gets other lines.
+pub fn line_by(b: &Aabb, u: [f32; 4]) -> Option<Ray> {
+    let (middle, far) = (b.center(), 0.5 * b.size().len());
+    let apart = 4f32.powf((2.0 * far.max(1e-6)).log(4.0).ceil());
+    let (y, a) = (2.0 * u[0] - 1.0, TAU * u[1]);
+    let flat = (1.0 - y * y).max(0.0).sqrt();
+    let d = v3(flat * a.cos(), y, flat * a.sin());
+    let (side, up) = d.basis();
+    let off = |axis: V3, u: f32| {
+        let past = u - middle.dot(axis) / apart;
+        (past - past.round()) * apart
+    };
+    let (x, z) = (off(side, u[2]), off(up, u[3]));
+    (x * x + z * z < far * far).then(|| Ray { o: middle + side * x + up * z - d * (1.01 * far), d, tmin: 0.0, tmax: 2.02 * far })
 }
 
 /// Twice the area of triangle `t`.
