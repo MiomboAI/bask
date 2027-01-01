@@ -53,7 +53,7 @@ const FALLS: f32 = 1.7;
 const FOOTING: f32 = 40.0;
 /// Beds lie only where the ground is even up to this share of the height of
 /// what is in them. Trunks may stand off the ground by so many cm or pixels.
-const EVEN: f32 = 0.5;
+const EVEN: f32 = 0.15;
 const STANDS: (f32, f32) = (12.0, 2.0);
 
 /// Things that would reach the lens if they were so much taller are kept away

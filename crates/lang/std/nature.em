@@ -116,8 +116,8 @@ mat pebble color=rgb(.175,.165,.150) damp=0 who=0 large=1 wet=-1000 lichen=.32
   // Cushiony matte moss in damp hollows and tops, with a dark moist halo around each patch.
   mcush = smooth(.68,.10,cells(q*.45+.35*sfbm(q*.32,3)))
   mpatch = sfbm(q*.075+9,4)+.30*sfbm(q*.26+3,3)+.15*sfbm(q*1.2,2)
-  green = smooth(.14,.34,.55*up+.85*mpatch+.72*damp-1.02+.24*mcush)*min(1,2*damp)*(1-.85*soaked)
-  mhalo = smooth(.02,.28,.55*up+.85*mpatch+.72*damp-1.02+.24*mcush)*min(1,2*damp)*(1-green)
+  green = smooth(.10,.30,.55*up+.85*mpatch+.78*damp-.74+.24*mcush)*min(1,2*damp)*(1-.85*soaked)
+  mhalo = smooth(-.02,.24,.55*up+.85*mpatch+.78*damp-.74+.24*mcush)*min(1,2*damp)*(1-green)
   mfuzz = sfbm(q*5.5,3)
   moss_c = mix(rgb(.022,.042,.008),rgb(.098,.125,.024),smooth(.1,.85,mcush*(.65+.5*sfbm(q*.9+2,3))))*(.70+.58*mfuzz)
   c2 = mix(c1*(1-.28*mhalo),moss_c,green)
@@ -129,7 +129,7 @@ mat pebble color=rgb(.175,.165,.150) damp=0 who=0 large=1 wet=-1000 lichen=.32
   rough = mix(mix(dry_r,.14+.18*(1-film),wet_m),.96,green)
   spec = mix(.28,.50,wet_m)*(1-green)
   sheen = .50*green
-  bump = large*(.62*(facet-.5)+.24*sfbm(q*1.1,4)+.18*sfbm(q*3.6,3)+.09*sfbm(q*11,2)-.32*pit+.14*strata)*(1-.18*soaked)*(1-.75*green)+green*(.16*mcush+.07*mfuzz)+.04*pale*sfbm(q*3,3)
+  bump = large*(.82*(facet-.5)+.34*sfbm(q*1.1,4)+.24*sfbm(q*3.6,3)+.12*sfbm(q*11,2)-.38*pit+.18*strata)*(1-.18*soaked)*(1-.75*green)+green*(.18*mcush+.08*mfuzz)+.04*pale*sfbm(q*3,3)
 
 // The fractured face of a boulder or crag.
 mat rockface : pebble
@@ -236,9 +236,9 @@ mod rippled every=14
   sw = 24*sfbm((c*.0012+.4,0,w0*.0006),2)
   ph = (w0+sw)/every+.55*sfbm((c*.0024+5,0,w0*.0016),2)
   crest = ((1-abs(sin((ph+.06*sin(ph*6.28318))*3.14159)))^1.3)*smooth(-.45,.30,sfbm(g*.0025+9,3))
-  color = color*(1+.035*(crest-.4)+.10*sfbm(g*.015,4))
+  color = color*(1+.048*(crest-.4)+.12*sfbm(g*.015,4))
   displace = displace+1.8*sfbm(g*.002,3)
-  bump = bump+every*.032*crest+.35*sfbm(g*.055,4)
+  bump = bump+every*.052*crest+.45*sfbm(g*.055,4)
 
 // Snow as the wind left it.
 mod drifted
@@ -287,51 +287,86 @@ mod hills high=2500
   g = (p.x,0,p.z)
   displace = displace+high*(sfbm(g*.00007,6,.42)+.3*sfbm(g*.00003+3,2))
 
-// Worn mountains around an open valley: woods below, turf above them, rock
-// where it is steep, scree at its foot, snow high up and in the gullies.
+// Alpine mountains around an open valley: forested foothills below, rocky
+// tundra above them, broad tilted-block crags cut by dendritic gullies,
+// concave scree aprons, and crisp wind-sculpted snow in couloirs and bowls.
 mod mountains high=150000 wide=380000 open=70000
   g = (p.x,0,p.z)
   q = g/wide+(2.36,0,1.86)
-  rise = smooth(open*.5,open+wide*.6,len(g)*(1+.25*sfbm(g/open,3)))
+  rise = smooth(open*.45,open+wide*.55,len(g)*(1+.25*sfbm(g/open,3)))
   worn = high*rise*eroded(q)
-  // Thick beds of rock share one tilt. High up the hard ones break off in
-  // cliffs, with ledges between them, and water has cut gullies into all.
-  crag = smooth(.17,.30,worn/high)
-  tilt = .33*p.x-.12*p.z+1800*sfbm(g*.0002,4)
-  b = (worn+tilt)/5200
-  bed = b+.35*sin(b*2.1)
-  ledge = (smooth(.2,.75,fract(bed))-fract(bed))*(.35+.65*cellid((floor(bed)+.5,.5,.5)))
-  displace = displace+worn+crag*(5200*ledge+2600*(ridge(g*.0004,4)-.5))
-  tall = p.y/high+.04*sfbm(g*.00012,5)
-  steep = 1-up
-  // How far a place lies below what is around it, tens of metres, and how far
-  // below its closer surroundings.
+  // How far a place lies below its wide and narrow surroundings (cirques & gullies).
   hollow = high*rise*(eroded(q,5)-eroded(q))*.001
   crease = high*rise*(eroded(q,8)-eroded(q))*.001
+  foot = smooth(.010,.10,worn/high)
+  crag = smooth(.13,.26,worn/high)
+  gully_m = smooth(.02,.40,crease)
+  // Macro dipping geological thrust-planes and broad monolithic arête ribs
+  // (250-500 m scale — no periodic staircase shelves or 70 m popcorn knobs).
+  tilt = .34*p.x-.16*p.z+2800*sfbm(g*.000050,3)
+  dip = worn+tilt
+  knolls = 480*sfbm(g*.00055+3,4)+210*(ridge(g*.0014+7,3)-.48)
+  slab = 1850*sfbm((p.x*.000032,dip*.00011,p.z*.000032),3)
+  arete = 1600*(ridge(g*.000050+.30*sfbm(g*.000022,2),3)-.46)
+  displace = displace+worn+foot*knolls*(1-.50*crag)+crag*((slab+arete)*(1-.68*gully_m)-1550*gully_m)
+  tall = p.y/high+.028*sfbm(g*.00010,3)
+  steep = 1-up
   // The ground of the valley tells how it is up there: where that is snow, it
   // lies all the way down, and above sand nothing grows.
   white = step(.5,color.z)
   green = 1-step(.25,color.x)*step(color.z,.6*color.x)
-  woods = green*smooth(.34,.27,tall+.06*sfbm(g*.0004,4))*smooth(.42,.34,steep)
-  turf = green*smooth(.52,.40,tall)*smooth(.30,.22,steep+.10*sfbm(g*.0006,4))
-  // Joints cut the beds into blocks, water leaves dark streaks down the walls.
-  lay = (p.y+tilt)/5200
-  strata = sfbm((p.x*.00005,lay*3.5,p.z*.00005),5)
-  stain = sfbm((p.x*.0016,p.y*.0002,p.z*.0016),4)
-  grain = sfbm(p*.0022,5)
-  joint = smooth(0,.10,crack((p.x*.0008,lay*2.2,p.z*.0008)+.35*sfbm(p*.0005,3)))
-  rock = rgb(.150,.139,.126)*(1+.6*strata+.4*stain+.3*grain)*(.62+.38*joint)*(1-.6*smooth(-.1,.5,crease))
-  scree = rgb(.21,.197,.177)*(1+.25*sfbm(g*.0005,4)+.3*sfbm(g*.012,3))
-  stone = mix(scree,rock,smooth(.20,.30,steep))
-  stone = mix(stone,rgb(.062,.064,.028)*(1+.5*sfbm(g*.0008,5)),turf)
-  color = mix(color,mix(stone,rgb(.018,.027,.014)*(1+.6*sfbm(g*.0011,4)),woods),smooth(.012,.03,p.y/high))
-  // It lies where it does not slide, longest where the wind drops it.
-  lies = tall+white+.022*hollow+.05*sfbm(g*.0012,6)
-  snow = smooth(.465,.48,lies)*smooth(.43,.40,steep-.03*hollow+.06*strata+.05*sfbm(p*.0016,4))
-  color = mix(color,rgb(.86,.88,.90),snow)
-  bump = mix(bump,420*strata+330*joint+170*grain,smooth(.18,.32,steep)*smooth(.03,.08,p.y/high)*(1-snow))
-  rough = .95
-  spec = .1
+  woods = green*smooth(.30,.19,tall+.055*sfbm(g*.00035,3)+.055*gully_m)*smooth(.38,.26,steep)
+  turf = green*smooth(.46,.30,tall+.042*sfbm(g*.00045,3))*smooth(.32,.20,steep+.07*sfbm(g*.00055,3))
+  // Massive broken dipping geological rock beds cut by oblique conjugate fracture planes.
+  bed_y = (p.y+tilt)*.00036
+  strata = sfbm((p.x*.000045,bed_y+.35*sfbm(p*.00014,3),p.z*.000045),4)
+  ob1 = (p.x*.82+p.y*.57,p.y*.82-p.x*.57,p.z)
+  ob2 = (p.x*.75-p.z*.66,p.y*.90+p.z*.44,p.z*.75+p.x*.66)
+  crag_r = .42*ridge(ob1*.00085+.30*sfbm(p*.00035,3),4)+.34*ridge(ob2*.0026+4,4)+.24*ridge(p*.011+9,4)
+  stain = smooth(.02,.56,sfbm((p.x*.0020,p.y*.00014,p.z*.0020)+5,4))
+  rock = mix(rgb(.105,.104,.106),rgb(.228,.208,.182),smooth(-.38,.52,strata))*(1+.24*sfbm(p*.0032,4))*(.54+.82*crag_r)*(1-.38*stain)*(1-.48*smooth(0,.46,crease))
+  // Broad downslope-streaked dark-grey granite scree/talus aprons banking cleanly below crags.
+  chute = sfbm((p.x*.0020,p.y*.00024,p.z*.0020)+3,4)
+  scree = mix(rgb(.175,.166,.152),rgb(.096,.092,.088),smooth(-.3,.5,chute))*(.74+.52*sfbm(g*.006,4))*(.74+.52*ridge(g*.018+2,3))
+  fan = smooth(.36,.16,steep)*smooth(.05,.15,steep)*smooth(-.35,.28,hollow+2.2*crease)
+  stone = mix(scree,rock,clamp(smooth(.24,.34,steep)-.70*fan,0,1))
+  // Patchy rocky alpine tundra & textured lower mountain pasture.
+  outcrop = smooth(.24,.54,sfbm(g*.0018+4,4)+.35*ridge(g*.0055,3))
+  tundra = mix(rgb(.040,.052,.019),rgb(.138,.108,.042),smooth(-.10,.50,sfbm(g*.0009+7,4)))*(1+.55*sfbm(g*.0038,4)+.25*sfbm(g*.016,3))
+  tundra = mix(tundra,scree*.95,.48*outcrop)
+  stone = mix(stone,tundra,turf)
+  // Richly mottled conifer forest canopy with sunlit crowns, shaded gaps, glades & chutes.
+  canopy = .52*ridge(g*.009+1,4)+.48*(1-cells(g*.017+.4*sfbm(g*.006,2)))
+  glade = smooth(.34,.62,sfbm(g*.00085+11,4))
+  forest_c = mix(rgb(.006,.012,.005),rgb(.054,.072,.025),smooth(.12,.82,canopy))*(.68+.68*sfbm(g*.0016,4))
+  forest_c = mix(forest_c,tundra*.76,glade*.52)
+  forest_c = mix(forest_c,scree*.82,smooth(.15,.44,crease)*.65)
+  meadow_c = mix(color,tundra,.65)*(1+.28*sfbm(g*.006,4)+.16*sfbm(g*.024,3))
+  color = mix(meadow_c,mix(stone,forest_c,woods),smooth(.006,.022,p.y/high))
+  // Razor-sharp physical snowfields: only resolved macro/mid-scale drift and
+  // protruding rock ribs enter `cov` so snowbanks meet dark fractured rock crisply.
+  lee = -n.z*.55+n.x*.55
+  drift = .070*lee+.055*sfbm(g*.00038+2,3)+.028*sfbm(p*.0011,2)
+  rib_break = .042*smooth(.58,.86,ridge(ob1*.00085+.30*sfbm(p*.00035,3),2))
+  ledge_b = smooth(.55,.85,ridge((p.x*.000045,bed_y*1.45+2,p.z*.000045),2))*smooth(-.08,.35,strata)
+  slope_lim = .30+.16*smooth(.02,.46,crease)+.060*max(0,hollow)+.10*ledge_b
+  cov = tall+white+.13*smooth(.02,.48,crease)+.065*max(0,hollow)+.050*ledge_b+drift-rib_break-.478-.78*max(0,steep-slope_lim)
+  snow = smooth(-.0006,.0006,cov)
+  sast = sfbm((p.x*.0026,p.y*.0007,p.z*.0026)+4,4)
+  avch = ridge((p.x*.0065,p.y*.0014,p.z*.0065)+9,3)-.5
+  snow_c = rgb(.90,.92,.95)*(1+.065*sast+.045*avch)
+  color = mix(color,snow_c,snow)
+  // Crisp multi-scale surface relief from valley meadow to fractured summit.
+  rock_b = 920*(crag_r-.5)+280*strata+240*sfbm(p*.0075,4)+130*(ridge(p*.022,3)-.5)
+  scree_b = 340*(ridge(g*.022+2,3)-.5)+185*chute
+  tundra_b = 130*sfbm(g*.0045,4)+95*outcrop*(ridge(g*.016,3)-.5)+35*sfbm(g*.028,3)
+  forest_b = 360*(canopy-.45)+125*sfbm(g*.0028,4)
+  snow_b = 185*sast+115*avch+45*sfbm(g*.014,3)
+  bare_b = mix(mix(scree_b,rock_b,smooth(.20,.33,steep)),tundra_b,turf)
+  hill_b = mix(bare_b,forest_b,woods)
+  bump = mix(bump+45*sfbm(g*.007,4)+18*sfbm(g*.03,3),mix(hill_b,snow_b,snow),smooth(.006,.028,p.y/high))
+  rough = mix(.95,.82,snow)
+  spec = mix(.10,.15,snow)
 
 // A hollow for a lake, with its shore at the origin and the water, 25 cm lower,
 // ahead. The turf ends in a step, with mud and grit below it.
@@ -1007,16 +1042,16 @@ def ground high=16 lush=off dewy=off woods=off|240m sand=off snow=off grass=off 
     sow _crown high 1000..2000 every 1000 to woods+22000 vary .4 sway 0 where smooth(1,1.125,len(p.x,p.z)/woods+.25*sfbm((p.x,0,p.z)*1.44/woods,2))
     sow _crown every 650 to woods+28000 vary .6 sway 0 where smooth(.983,1.067,len(p.x,p.z)/woods+.25*sfbm((p.x,0,p.z)*1.44/woods,2))
   if sand+bare+lake+(woods>0&woods<=200m)<1
-    // Firs on all higher ground, as far as they can be told apart.
-    sow _spire every 420 vary .5 sway 0 to 7000m where smooth(1500,2500,p.y)*smooth(-.25,0,sfbm((p.x,0,p.z)*.00008+2,3))*smooth(52000,40000,p.y+9000*sfbm((p.x,0,p.z)*.0003,3))
+    // Firs on forested lower mountain slopes, capped cleanly below sheer alpine crags.
+    sow _spire every 430 vary .55 sway 0 to 7000m where smooth(1400,2500,p.y)*smooth(-.25,0,sfbm((p.x,0,p.z)*.00008+2,3))*smooth(30000,19000,p.y+5500*sfbm((p.x,0,p.z)*.0003,3))
     if beach+cliffs+(woods>0)<1
-      // Hedges and small woods between the fields, of firs where it is winter,
-      // here and there a farm.
+      // Hedges and small woods between the valley fields, staying cleanly on
+      // the valley floor below the mountain crags, with here and there a farm.
       if snow
-        sow _spire every 600 vary .6 sway 0 to 3000m where smooth(22000,27000,len(p.x,p.z))*smooth(.80,.86,cellid((p.x,0,p.z)/42000+(.3,0,.2)))
+        sow _spire every 600 vary .6 sway 0 to 3000m where smooth(22000,27000,len(p.x,p.z))*smooth(.80,.86,cellid((p.x,0,p.z)/42000+(.3,0,.2)))*smooth(12000,4000,p.y)
       else
-        sow _crown every 700 vary .6 sway 0 to 3000m where smooth(22000,27000,len(p.x,p.z))*(smooth(.05,.03,crack((p.x,0,p.z)/42000+(.3,0,.2)))+smooth(.84,.88,cellid((p.x,0,p.z)/42000+(.3,0,.2)))+.004)
-      sow _farm every 40000 sway 0 to 3000m where .6*smooth(26000,32000,len(p.x,p.z))
+        sow _crown every 700 vary .6 sway 0 to 3000m where smooth(22000,27000,len(p.x,p.z))*(smooth(.05,.03,crack((p.x,0,p.z)/42000+(.3,0,.2)))+smooth(.84,.88,cellid((p.x,0,p.z)/42000+(.3,0,.2)))+.004)*smooth(9000,3500,p.y)
+      sow _farm every 40000 sway 0 to 3000m where .6*smooth(26000,32000,len(p.x,p.z))*smooth(6000,2500,p.y)
   if grass
     if lake
       sow tuft every 5.5 where p.y/9+.1+1.6*sfbm((p.x,0,p.z)*.014,4)

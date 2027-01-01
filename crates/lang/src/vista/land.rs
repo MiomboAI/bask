@@ -35,6 +35,20 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Only loose granular media — snow and dry sand — drift and yield around
+/// boulders and trunks; cohesive forest soil, turf and rock stay firm.
+fn soft_stock(s: em_scene::sound::Stock) -> Option<bool> {
+    if (0.25..0.35).contains(&s.speed) {
+        if (0.15..0.45).contains(&s.density) {
+            return Some(true);
+        }
+        if (1.45..1.75).contains(&s.density) {
+            return Some(false);
+        }
+    }
+    None
+}
+
 /// Height change, cm, where soft ground (snow or loose sand) yields or drifts
 /// around stones and tree trunks.
 pub(super) fn mould(p: V3, feet: &[Footprint], snow: bool, wind: [f32; 2]) -> f32 {
@@ -98,8 +112,7 @@ impl Land {
     /// Loose ground that yields around stones and trunks: `Some(true)` for snow,
     /// `Some(false)` for loose sand, `None` for firm soil, turf, rock or paving.
     pub(super) fn soft(&self) -> Option<bool> {
-        let s = self.mat.stock;
-        (s.speed < 0.5 && s.density < 1.9).then_some(s.density < 0.55)
+        soft_stock(self.mat.stock)
     }
 
     /// Heights as seen with samples `spacing` apart.
@@ -240,5 +253,10 @@ mod tests {
         // A boulder on loose sand settles slightly at its collar and banks a gentle rim outside.
         assert!(mould(v3(25.0, 0.0, 0.0), &[rock], false, wind) < 0.0);
         assert!(mould(v3(42.0, 0.0, 0.0), &[rock], false, wind) > 0.0);
+        // Only snow and sand are soft; default forest soil, turf, and rock stay firm.
+        assert_eq!(soft_stock(em_scene::sound::Stock { density: 0.3, speed: 0.3, ring: 1.0 }), Some(true));
+        assert_eq!(soft_stock(em_scene::sound::Stock { density: 1.6, speed: 0.3, ring: 1.0 }), Some(false));
+        assert_eq!(soft_stock(em_scene::sound::Stock::default()), None);
+        assert_eq!(soft_stock(em_scene::sound::Stock { density: 2.6, speed: 2.0, ring: 6.0 }), None);
     }
 }

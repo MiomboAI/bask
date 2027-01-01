@@ -376,10 +376,10 @@ mat sand color=rgb(.47,.345,.205)
   stock = 1.6,.3,1
   grain = cells(p*22)
   grit = cellid(p*4.8+.3*sfbm(p*2.5,2))
-  speck = .84+.32*grit+.20*step(.91,cellid(p*9.5+4))-.18*step(.91,cellid(p*8.3+9))
-  color = color*(.78+.48*cellid(p*22))*speck*(1+.14*sfbm(p*.06,4)+.10*sfbm(p*.45,4)+.08*sfbm(p*2.0,3))
-  rough = clamp(.68+.18*sfbm(p*2.4,3)-.12*step(.88,grit),.48,.90)
-  bump = .20*sfbm(p*.24,4)+.085*sfbm(p*1.4,3)+.04*sfbm(p*6.5,2)-.03*grain
+  speck = .82+.36*grit+.24*step(.90,cellid(p*8.5+4))-.20*step(.90,cellid(p*7.3+9))
+  color = color*(.76+.52*cellid(p*22))*speck*(1+.16*sfbm(p*.06,4)+.13*sfbm(p*.45,4)+.11*sfbm(p*2.0,3))
+  rough = clamp(.66+.20*sfbm(p*2.4,3)-.14*step(.87,grit),.46,.90)
+  bump = .28*sfbm(p*.22,4)+.14*sfbm(p*1.1,4)+.075*sfbm(p*4.2,3)+.035*grit-.035*grain
 
 // Loose crystals: dull in the mass, with facets that flash.
 mat snow color=rgb(.86,.88,.90)

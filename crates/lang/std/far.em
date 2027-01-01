@@ -5,18 +5,22 @@
 // Boughs that catch the light, and the dark between them: how far they reach
 // out is the same at every height, or `slope` tells how fast it shrinks up to
 // the `tip`.
-mat _boughs color=rgb(.034,.050,.022) reach=0 slope=.3 tip=2000
-  out = if(reach>0,reach,slope*max(tip-p.y,1)^.9)
-  color = color*(.25+.75*smooth(.45,.95,len(p.x,p.z)/(out+10)))*(1+.6*sfbm(p*.015+id*7,3))
-  rough = .9
-  spec = .1
+mat _boughs color=rgb(.038,.056,.024) reach=0 slope=.3 tip=2000
+  out = if(reach>0,reach,slope*max(tip-p.y,1)^.85)
+  clump = sfbm(p*.024+id*7,4)
+  shade = .14+1.06*smooth(.28,.90,len(p.x,p.z)/(out+12)+.24*clump)
+  color = color*shade*(.72+.72*clump)*(1+.38*sfbm(p*.08+id*3,3))
+  rough = .90
+  spec = .10
+  bump = 28*clump+12*sfbm(p*.09+id*5,3)
 
-// A conifer: whorls of hanging boughs, a metre apart, around a pointed stem.
-def _spire high=1100..2300 kinds=8
+// A conifer: irregular whorls of boughs around a natural alpine crown (never a
+// rigid smooth cone).
+def _spire high=950..2400 kinds=12
   k = 0..99
-  slim = rnd(.17,.35)
-  apart = rnd(70,110)
-  solid high*.45,high,high*.45 len(p.x,p.z)-slim*max(high-p.y,1)^.9*(.62+.42*fract((p.y+.7*len(p.x,p.z))/apart+.7*sfbm(p*(.004,.002,.004)+k,2))+.75*sfbm(p*(.016,.026,.016)+k,3))-6 _boughs color mix(rgb(.027,.046,.025),rgb(.048,.057,.019),rnd()) slope slim tip high res 25
+  slim = rnd(.26,.50)
+  apart = rnd(65,125)
+  solid high*.60,high,high*.60 len(p.x,p.z)-slim*max(high-p.y+55,1)^.82*(.52+.50*fract((p.y+.60*len(p.x,p.z))/apart+.92*sfbm(p*(.0045,.0025,.0045)+k,2))+.95*sfbm(p*(.014,.022,.014)+k,3))-10 _boughs color mix(rgb(.022,.040,.016),rgb(.062,.078,.026),rnd()) slope slim tip high res 25
 
 // A tree with a round crown, close to the ground as at the edge of a field. Of
 // some the leaves are `turning`.
