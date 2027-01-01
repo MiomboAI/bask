@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// A volume that is too large by less than this share is as good as right.
-const TOLD: f64 = 1e-3;
+pub(crate) const TOLD: f64 = 1e-3;
 
 /// Lengths are centimetres, and y is up.
 #[derive(Default)]

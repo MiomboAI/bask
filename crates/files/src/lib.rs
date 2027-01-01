@@ -31,6 +31,7 @@ mod unite;
 mod usd;
 mod vox;
 mod voxels;
+mod whole;
 mod x3d;
 mod zip;
 

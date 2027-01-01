@@ -91,7 +91,10 @@ fn stands(args: &Args, out: &str) -> Result<(Model, Vec<String>), Wrong> {
 }
 
 fn whole(args: &Args, answer: &Answer, out: &str, format: &Format) -> Result<End, Wrong> {
-    let (model, besides) = stands(args, out)?;
+    let (mut model, besides) = stands(args, out)?;
+    if !format.joins {
+        model = model.joined();
+    }
     let triangles = format.triangles(&model);
     if triangles > MOST {
         let other = if format.shares { "" } else { "; a .glb has copies only once" };
@@ -117,6 +120,7 @@ fn whole(args: &Args, answer: &Answer, out: &str, format: &Format) -> Result<End
 /// By the true faces of everything.
 fn exact(args: &Args, answer: &Answer, out: &str) -> Result<End, Wrong> {
     let (model, besides) = stands(args, out)?;
+    let model = model.joined();
     let exact = Exact::new(&model);
     let [faces, round, smooth] = exact.faces();
     if faces > FACES {
@@ -239,6 +243,20 @@ mod tests {
         let many: String = (0..7).map(|k| format!("gear r {} at {}\n", k + 3, 30 * k)).collect();
         assert_eq!(told(&many)[5..], ["and 2 more"]);
         assert_eq!(told("ball 3\npen at 20\npen at 30\nlemon half at 40"), ["not closed: pen, lemon"]);
+    }
+
+    /// What is put together of several solids, each in the next, is one in a file.
+    #[test]
+    fn what_is_saved_is_one_solid_as_far_as_that_can_be_done() {
+        let film = Film::compile("void\nmug\ngear at 20\nnut at 60\nbolt at 80\nlemon half at 100\nshot 1s").unwrap();
+        let mut there = film.stage(0, Cache::default()).unwrap();
+        let things = there.things(0.0).unwrap().all(MOST).0;
+        let [before, after] = [Model::new("it", &things, 0.0), Model::new("it", &things, 0.0).joined()];
+        assert_eq!(unsound(&after), ["not closed: lemon"]);
+        assert_eq!(after.placed().map(|(p, _)| &p.name).collect::<Vec<_>>(), before.placed().map(|(p, _)| &p.name).collect::<Vec<_>>());
+        // What was one already is not touched, nor is what has no inside.
+        let same = |name: &str| before.placed().zip(after.placed()).any(|((p, a), (_, b))| p.name == name && a == b);
+        assert_eq!(["bolt", "gear", "mug", "nut"].map(same), [true, false, false, false]);
     }
 
     /// Readers look for the one that the other names, and that has no spaces.
