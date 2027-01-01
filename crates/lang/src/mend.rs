@@ -36,7 +36,7 @@ pub fn mend(text: &str, mut errors: Vec<Error>) -> Vec<Error> {
         while wrong.len() < left {
             left = wrong.len();
             for k in wrong.iter().copied().take(LINES).collect::<Vec<_>>() {
-                let film = Lines { lines: &lines, broken: &wrong };
+                let film = Lines::of(&lines, &wrong);
                 let all = film.readings(k);
                 let some = !all.is_empty();
                 let ways: Vec<String> = all.into_iter().filter(|way| film.fits(k, way)).map(|way| film.named(k, way)).collect();
@@ -50,11 +50,14 @@ pub fn mend(text: &str, mut errors: Vec<Error>) -> Vec<Error> {
                 told.insert(k, ways);
             }
         }
-        let film = Lines { lines: &lines, broken: &wrong };
+        let film = Lines::of(&lines, &wrong);
         let whole = Film::compile(&film.text(|k| film.is_sound(k))).err().unwrap_or_default();
         // To lay out all of it may take long. What stands around a line that is still wrong may
         // not have been looked at yet.
-        let near = wrong.intersection(&stuck).flat_map(|k| faults(&film.text(|i| i != *k && film.near(*k).contains(&i))));
+        let near = wrong.intersection(&stuck).flat_map(|k| {
+            let near = film.near(*k);
+            faults(&film.text(|i| i != *k && near.contains(&i)))
+        });
         let more: Vec<Error> = whole.into_iter().chain(near).collect();
         // They have to go together as well. What lacks a line that is missing is not wrong.
         let missing: HashSet<String> = wrong.iter().flat_map(|k| names(&lines[*k])).collect();
@@ -83,7 +86,7 @@ pub fn mend(text: &str, mut errors: Vec<Error>) -> Vec<Error> {
         let Some(error) = errors.iter_mut().find(|e| own(e, lines.len()) == Some(k)) else { continue };
         let line = text.lines().nth(k).unwrap_or_default();
         if ways.is_empty() {
-            let film = Lines { lines: &lines, broken: &wrong };
+            let film = Lines::of(&lines, &wrong);
             if let Some(better) = film.knowing(k, |known| advice(line, &error.msg, known)) {
                 error.msg = better;
             }
@@ -127,9 +130,45 @@ fn own(e: &Error, lines: usize) -> Option<usize> {
 struct Lines<'a> {
     lines: &'a [String],
     broken: &'a BTreeSet<usize>,
+    read: Vec<Line>,
 }
 
-impl Lines<'_> {
+/// What is asked of each line again and again.
+struct Line {
+    /// How far it is indented; nothing for one that says nothing.
+    indent: Option<usize>,
+    /// The line that it is indented under, and the one that all this stands in.
+    outer: Option<usize>,
+    top: usize,
+    head: Option<String>,
+    /// What it defines.
+    defined: Option<String>,
+    names: Vec<String>,
+}
+
+impl<'a> Lines<'a> {
+    fn of(lines: &'a [String], broken: &'a BTreeSet<usize>) -> Lines<'a> {
+        let mut read: Vec<Line> = vec![];
+        // The lines that the next one may stand in.
+        let mut open: Vec<usize> = vec![];
+        for (i, line) in lines.iter().enumerate() {
+            let text = line.trim_start();
+            let indent = (!text.is_empty() && !text.starts_with("//")).then(|| line.len() - text.len());
+            if let Some(own) = indent {
+                while open.last().is_some_and(|o| read[*o].indent >= Some(own)) {
+                    open.pop();
+                }
+            }
+            let outer = open.last().copied().filter(|_| indent.is_some());
+            let top = outer.map_or(i, |o| read[o].top);
+            read.push(Line { indent, outer, top, head: head(line), defined: defined(line), names: names(line).collect() });
+            if indent.is_some() {
+                open.push(i);
+            }
+        }
+        Lines { lines, broken, read }
+    }
+
     /// What may be meant by line `k`, whether that is right or not.
     fn readings(&self, k: usize) -> Vec<String> {
         self.knowing(k, |known| readings(&self.lines[k], known))
@@ -166,7 +205,7 @@ impl Lines<'_> {
     fn fits(&self, k: usize, way: &str) -> bool {
         let mut lines = self.lines.to_vec();
         lines[k] = way.into();
-        let film = Lines { lines: &lines, broken: self.broken };
+        let film = Lines::of(&lines, self.broken);
         let (needed, unmade) = film.needed(k);
         // Only a remark may say nothing.
         let says = !pieces(way).0.is_empty() || way.trim_start().starts_with("//");
@@ -193,10 +232,10 @@ impl Lines<'_> {
         let mut at = k;
         let mut unmade = None;
         for _ in 0..DEEP {
-            let Some(name) = self.defined(self.top(at)) else { break };
+            let Some(name) = self.read[self.top(at)].defined.clone() else { break };
             let own = self.block(self.top(at));
             let Some(user) = (0..self.lines.len()).find(|i| !own.contains(i) && self.is_sound(*i) && makes(&self.lines[*i], &name)) else {
-                let made = head(&self.lines[self.top(at)]).is_some_and(|h| h == "def" || h == "set");
+                let made = self.read[self.top(at)].head.as_ref().is_some_and(|h| h == "def" || h == "set");
                 unmade = Some(name).filter(|_| made);
                 break;
             };
@@ -212,10 +251,10 @@ impl Lines<'_> {
             for word in words(&self.lines[i]) {
                 // A thing may have the name of what defines it, and a camera looks at the thing.
                 let seen = || (0..self.lines.len()).filter(|j| *j != i && self.is_sound(*j) && self.seen_from(*j, i));
-                let named = seen().find(|j| names(&self.lines[*j]).any(|n| n == word));
-                let made = seen().find(|j| head(&self.lines[*j]).is_some_and(|n| n == word));
+                let named = seen().find(|j| self.read[*j].names.contains(&word));
+                let made = seen().find(|j| self.read[*j].head.as_ref() == Some(&word));
                 for j in named.into_iter().chain(made) {
-                    if self.defined(j).is_some() { open.extend(self.block(j).filter(|b| self.is_sound(*b))) } else { open.push(j) }
+                    if self.read[j].defined.is_some() { open.extend(self.block(j).filter(|b| self.is_sound(*b))) } else { open.push(j) }
                 }
             }
         }
@@ -226,21 +265,16 @@ impl Lines<'_> {
         !self.broken.contains(&i)
     }
 
-    /// How far a line is indented; nothing for one that says nothing.
     fn indent(&self, i: usize) -> Option<usize> {
-        let line = &self.lines[i];
-        let text = line.trim_start();
-        (!text.is_empty() && !text.starts_with("//")).then(|| line.len() - text.len())
+        self.read[i].indent
     }
 
-    /// The line that this one is indented under.
     fn outer(&self, i: usize) -> Option<usize> {
-        let own = self.indent(i)?;
-        (0..i).rev().find(|j| self.indent(*j).is_some_and(|n| n < own))
+        self.read[i].outer
     }
 
     fn top(&self, i: usize) -> usize {
-        std::iter::successors(Some(i), |i| self.outer(*i)).last().unwrap_or(i)
+        self.read[i].top
     }
 
     /// A line and all that is indented under it.
@@ -256,17 +290,10 @@ impl Lines<'_> {
         self.block(i).skip(1).filter(|j| self.indent(*j).is_some() && self.is_sound(*j)).take(2)
     }
 
-    /// The name that a line defines.
-    fn defined(&self, i: usize) -> Option<String> {
-        let (said, _) = pieces(&self.lines[i]);
-        let defines = said.first().is_some_and(|p| ["def", "mat", "mod", "set", "fixture"].contains(&p.text.as_str()));
-        said.get(1).filter(|_| defines).map(|p| p.text.clone())
-    }
-
     /// Shots do not see into each other.
     fn seen_from(&self, j: usize, i: usize) -> bool {
         let top = self.top(j);
-        top == j || top == self.top(i) || !is_shot(&self.lines[top])
+        top == j || top == self.top(i) || self.read[top].head.as_deref() != Some("shot")
     }
 
     /// The line `way` in place of line `k`, by the name that others know it by. If one of them is
@@ -281,6 +308,13 @@ impl Lines<'_> {
         let text = way.trim_start();
         format!("{}{was} = {text}", &way[..way.len() - text.len()])
     }
+}
+
+/// The name that a line defines.
+fn defined(line: &str) -> Option<String> {
+    let (said, _) = pieces(line);
+    let defines = said.first().is_some_and(|p| ["def", "mat", "mod", "set", "fixture"].contains(&p.text.as_str()));
+    said.get(1).filter(|_| defines).map(|p| p.text.clone())
 }
 
 /// The words of a line.
