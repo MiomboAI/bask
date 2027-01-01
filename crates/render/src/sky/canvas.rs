@@ -107,7 +107,7 @@ impl Canvas {
     /// Number of tiles painted so far across all levels.
     #[cfg(test)]
     pub fn painted(&self) -> usize {
-        self.levels.iter().flatten().filter(|t| t.get().is_some()).count()
+        self.levels.iter().filter_map(|l| l.get()).flatten().filter(|t| t.get().is_some()).count()
     }
 
     /// Paint all that a look of `width` radians can show, whatever its direction.
