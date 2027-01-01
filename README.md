@@ -42,6 +42,10 @@ How it works: https://raw.githubusercontent.com/MiomboAI/bask/main/skills/bask/S
 
 https://github.com/user-attachments/assets/96e72f0b-228a-4f2b-94da-89c3a2f3c54c
 
+## A field, a kitchen, a forest
+
+https://github.com/user-attachments/assets/24e7219c-320c-4275-903f-fa31da7593ab
+
 ## Beside Sculta
 
 <picture>
@@ -54,8 +58,8 @@ https://github.com/user-attachments/assets/96e72f0b-228a-4f2b-94da-89c3a2f3c54c
 ## Why it is different
 
 - **Cheap models can do it.** A film is a few lines, not a 3D scene of thousands.
-- **Change one word, not the whole film.** The same text gives the same film, every time.
-- **It runs on your own computer.** One program of 12 MB and ffmpeg. No cloud, no keys.
+- **Change one word, not the whole film.** With the same version, the same text gives the same film, every time.
+- **It runs on your own computer.** One program of 12 MB and ffmpeg. No cloud, no keys. At 640 pixels wide, a second of film takes about a minute on four cores; the pool above in full HD took about three processor hours.
 - **The sound is computed too.** Waves, birds, piano: no recordings.
 
 Best at water, sunlight, mist, glass and lamps. People and animals: not yet.
