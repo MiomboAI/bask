@@ -29,6 +29,11 @@ const ANY: Phrases = &[
 /// Other names for what stands at the head of a line.
 const HEADS: Phrases = &[("fog", "haze"), ("mist", "haze"), ("ocean", "sea")];
 
+/// Is it another name for what begins a line?
+pub(crate) fn is_head(word: &str) -> bool {
+    HEADS.iter().any(|h| h.0 == word)
+}
+
 const OBJECT: Phrases = &[
     ("to the left of", "left"),
     ("to the right of", "right"),

@@ -179,7 +179,7 @@ impl Builder<'_> {
         if c.head == "cover" {
             // How deep each copy presses in and how wide a dent it leaves, and
             // where they go.
-            want.push(("press".into(), Want::Size));
+            want.push(("press".into(), Want::Size(2)));
             want.push(("where".into(), Want::Field));
             want.push((SPIRAL.into(), Want::Switch));
         }
@@ -203,6 +203,9 @@ impl Builder<'_> {
     ) -> Result<(Group, Option<Place>)> {
         let Got { vals, fields, mut place, .. } = own;
         let count = vals.get("count").and_then(|v| v.nums()).unwrap_or(vec![1.0]);
+        if c.head == "grid" && count.len() > 2 {
+            return err(at, "a grid counts to the right and to the back, as in: grid 4x3; what goes upwards is a stack");
+        }
         let most = match c.head.as_str() {
             "pile" | "bunch" => limits::LOOSE,
             "stack" => limits::STACKED,
@@ -229,7 +232,7 @@ impl Builder<'_> {
                 // Of none, or of half a one, there is still a line to stand in.
                 let line = |k: f32| (k as usize).max(1);
                 let (nx, nz) = match (c.head.as_str(), &count[..]) {
-                    ("grid", [a, b, ..]) => (line(*a), line(*b)),
+                    ("grid", [a, b]) => (line(*a), line(*b)),
                     ("grid", _) => (line((n as f32).sqrt().ceil()), n.div_ceil(line((n as f32).sqrt().ceil()))),
                     _ => (n, 1),
                 };

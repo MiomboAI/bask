@@ -20,6 +20,7 @@ use crate::lamps;
 use crate::lexicon::{is_inner, Kind};
 use crate::limits;
 use crate::material::{Mat, MatRef, Worn};
+use crate::instead;
 use crate::meant::no_thing;
 pub use crate::names::{Named, Names};
 use crate::place::Place;
@@ -273,7 +274,7 @@ impl<'a> Builder<'a> {
         self.author = outer;
         let told = |e: Error| match e.span.file {
             OWN => e,
-            _ => Error { span: at, msg: format!("{name} cannot be made like this: {} (at {}:{} in the library)", e.msg, e.span.line, e.span.col) },
+            _ => Error::new(at, format!("{name} cannot be made like this: {} (at {}:{} in the library)", e.msg, e.span.line, e.span.col)),
         };
         // One fault is enough: others follow from it.
         let inside = self.errors.split_off(first);
@@ -631,12 +632,15 @@ impl<'a> Builder<'a> {
         // Fixtures build on one another; elsewhere it takes a `light` statement.
         let fixture = || self.lib.fixtures.get(head).filter(|_| self.depth > 1);
         let Some(def) = self.lib.defs.get(head).or_else(fixture).cloned() else {
-            let all = self.lib.defs.keys().chain(prims::all().map(|p| p.name));
-            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP, HANG]);
+            let all = self.lib.defs.keys().chain(self.lib.sets.keys()).chain(prims::all().map(|p| p.name));
+            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(REEL.iter().chain(STAGE).chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP, HANG]);
             return err(at, match head {
+                _ if instead::say(instead::LINES, head).is_some() => no_thing(head, all),
                 _ if self.lib.fixtures.contains_key(head) => format!("{head} is set up by a light statement: light {head} left"),
                 _ if STAGE.contains(&head) => format!("{head} belongs to a shot or to a place, not to a thing: move the line out, or begin with 'set' instead of 'def'"),
                 _ if self.lib.mats.contains_key(head) => format!("{head} is a material: say first what is made of it, as in: ball 3 {head}"),
+                _ if self.lib.mods.contains_key(head) => format!("{head} is a treatment: say first what has it, as in: ball 3 {head}"),
+                _ if named_color(head).is_some() => format!("{head} is a colour: say first what has it, as in: ball 3 {head}"),
                 _ => no_thing(head, all),
             });
         };
@@ -760,7 +764,7 @@ impl<'a> Builder<'a> {
             _ => None,
         };
         if let Some(m) = part.as_ref().and_then(|n| parts.remove(n)) {
-            told = m.over(told).map_err(|two| Error { span: at, msg: format!("{} is given two materials, {two}", def.name) })?;
+            told = m.over(told).map_err(|two| Error::new(at, format!("{} is given two materials, {two}", def.name)))?;
         }
         let base = self.base(def, part.as_deref(), !told.name.is_empty())?;
         let mut around = self.skin.around(base.as_ref(), &told);
@@ -901,12 +905,12 @@ impl<'a> Builder<'a> {
         let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, still, coarse: self.cache.coarse, leeway, whole: self.whole, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
-                (Some(v), D::Req | D::Size) => a.vals.insert(n.to_string(), sizes::no_less(v)),
+                (Some(v), D::Req | D::Size(_)) => a.vals.insert(n.to_string(), sizes::no_less(v)),
                 (Some(v), _) => a.vals.insert(n.to_string(), v.clone()),
                 (None, D::Num(d) | D::Much(d)) => a.vals.insert(n.to_string(), Val::k(*d)),
                 (None, D::Off) => a.vals.insert(n.to_string(), Val::k(0.0)),
                 (None, D::Text) => return err(at, format!("{0} needs its letters in quotes: {0} \"OPEN\" 12", p.name)),
-                (None, D::Req | D::Size) => return err(at, format!("{} needs {n}", p.name)),
+                (None, D::Req | D::Size(_)) => return err(at, format!("{} needs {n}", p.name)),
                 (None, D::Field | D::Fields | D::Mat | D::Holes) => None,
             };
         }
@@ -942,7 +946,7 @@ impl<'a> Builder<'a> {
             }
             Ok((m, fewer))
         };
-        let failed = |msg| Error { span: at, msg };
+        let failed = |msg| Error::new(at, msg);
         let inner = p.params.iter().filter(|(_, d)| matches!(d, D::Mat)).filter_map(|(n, _)| got.parts.get(*n));
         let painted = |b: &mut Self| -> Result<Vec<Mat>> {
             let mut mats = vec![b.surface(got.mat.clone(), &got.edits, at)?];
@@ -997,7 +1001,7 @@ fn wants(params: &'static [(&'static str, D)]) -> impl Iterator<Item = (String, 
             D::Mat => Want::Mat,
             D::Num(_) | D::Much(_) if i > 0 => Want::Named,
             D::Req | D::Num(_) | D::Much(_) => Want::Number,
-            D::Size => Want::Size,
+            D::Size(most) => Want::Size(*most),
             D::Text => Want::Text,
         };
         (n.to_string(), want)

@@ -14,7 +14,7 @@ Lengths are numbers in cm, times in seconds. What there is none of is left out.
   end       good, film, unknown, command or found; em ends with 0 1 1 2 3 for these, with and without
             --json: all is well, the film is wrong, there is no such word, the command cannot be done,
             check has found problems
-  errors    line, column, message, as far as there is a place
+  errors    line, column, message, as far as there is a place; mended: the line as it should be
   files     what was written
   remarks   texts; with ! what looks wrong
   check     seconds width height fps; shots: shot from to camera light;
@@ -23,7 +23,7 @@ Lengths are numbers in cm, times in seconds. What there is none of is left out.
   render    width height fps frames took
   save      size bytes parts, unit of the file, then triangles, or faces round freeform, or outlines round cut; without, notes
   words     subjects: about words; words: word kind of about size made, takes: name kind default,
-            or word from text, or word text means, or word near
+            or word from text, or word text means, or word near, with text if something else serves
   --version version";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -177,7 +177,7 @@ fn mistake(e: &Error) -> Json {
     if e.span.file != 0 {
         return object([("message", e.to_string().into())]);
     }
-    object([("line", (e.span.line as usize).into()), ("column", (e.span.col as usize).into()), ("message", e.msg.clone().into())])
+    object([("line", (e.span.line as usize).into()), ("column", (e.span.col as usize).into()), ("message", e.msg.clone().into()), ("mended", e.mended.clone().unwrap_or_default().into())])
 }
 
 #[cfg(test)]
@@ -203,6 +203,10 @@ mod tests {
         let e = em_lang::Film::compile("ball 3\n  box )").err().unwrap();
         let whole = Kept::default().whole(&Err(Wrong::film("a.em", e))).to_string();
         assert!(whole.starts_with(r#"{"end":"film","errors":[{"line":2,"column":"#), "{whole}");
+        let text = "ball 3\n  ball 2 )";
+        let mended = em_lang::mend(text, em_lang::Film::compile(text).err().unwrap());
+        let whole = Kept::default().whole(&Err(Wrong::film("a.em", mended))).to_string();
+        assert!(whole.ends_with(r#","mended":"  ball 2"}]}"#), "{whole}");
         assert_eq!(Kept::default().whole(&Err(Wrong::Command("no".into()))).to_string(), r#"{"end":"command","errors":[{"message":"no"}]}"#);
         assert_eq!(Json::Number(f64::NAN).to_string(), "null");
     }

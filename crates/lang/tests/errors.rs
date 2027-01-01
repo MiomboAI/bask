@@ -47,6 +47,23 @@ fn what_belongs_to_a_place_or_to_the_lens_is_told_as_such() {
     assert!(e.len() == 1 && e[0].1.contains("row 3 mug"), "{e:?}");
 }
 
+/// They were left out without a word.
+#[test]
+fn numbers_too_many_are_refused() {
+    for (line, what) in [
+        ("box 10,4,2,9,9", "box takes one to three lengths, not 5"),
+        ("box 10 4 2 9", "box takes one to three lengths, not 4"),
+        ("box size 1,2,3,4", "size takes one to three lengths, not 4"),
+        ("sheet 21,30,40", "sheet takes one or two lengths, not 3"),
+        ("panel 10,20,30", "panel takes one or two lengths, not 3"),
+        ("grid 4x3x2 mug", "a grid counts to the right and to the back"),
+    ] {
+        let e = told(&format!("{line}\nshot 1s"));
+        assert!(e.len() == 1 && e[0].1.contains(what), "{line}: {e:?}");
+    }
+    assert!(told("box 10 4,2\nsheet 21 30\ngrid 4x3 mug\nshot 1s").is_empty());
+}
+
 #[test]
 fn letters_that_there_are_none_of_are_named() {
     let films = [
@@ -87,6 +104,7 @@ fn a_rounding_that_finds_no_room_is_told() {
 #[test]
 fn a_thing_by_another_name_is_told_what_it_is_called() {
     let films = [
+        ("ktichen", "unknown object 'ktichen' (did you mean kitchen?)"),
         ("sphere 4 red", "unknown object 'sphere' (did you mean ball?)"),
         ("cylinder 2 9", "unknown object 'cylinder' (did you mean cyl?)"),
         ("row of 5 apples", "row of what? unknown object 'apples' (did you mean apple?); the thing is named behind the number: row 9 orange"),
@@ -110,8 +128,13 @@ fn a_thing_by_another_name_is_told_what_it_is_called() {
 #[test]
 fn a_word_that_is_spelt_right_is_not_taken_for_another() {
     let films = [
-        ("rain", "unknown object 'rain'; make it with: def rain"),
-        ("desk oak", "unknown object 'desk'; make it with: def desk"),
+        ("rain", "unknown object 'rain': it falls as rainfall; sound rain is only heard"),
+        ("desk oak", "unknown object 'desk': a table serves as one, as in: table 120x60"),
+        ("person", "unknown object 'person': there are no people"),
+        ("qwrtz", "unknown object 'qwrtz'; em words lists all there are, and def qwrtz makes one of your own"),
+        ("night", "night does not begin a line, it stands behind another word: sky night"),
+        ("wet", "wet is a treatment: say first what has it, as in: ball 3 wet"),
+        ("red", "red is a colour: say first what has it, as in: ball 3 red"),
         ("mug at left,2", "unknown name 'left'"),
         ("mug rough f(2)", "unknown function f()"),
         ("sound dog", "sound does not know 'dog'; it takes rain sea wind"),
@@ -261,8 +284,8 @@ fn what_is_repeated_has_to_be_there() {
 
 #[test]
 fn a_material_is_no_thing() {
-    let e = told("table\n  glass blue");
-    assert!(e.len() == 1 && e[0].1.contains("glass is a material: say first what is made of it, as in: ball 3 glass"), "{e:?}");
+    let e = told("table\n  oak blue");
+    assert!(e.len() == 1 && e[0].1.contains("oak is a material: say first what is made of it, as in: ball 3 oak"), "{e:?}");
 }
 
 /// `light 40 500` would set up a lamp of the language and leave the film's own
@@ -412,5 +435,33 @@ fn a_number_without_end_is_refused() {
     for (thing, column, said) in all {
         let told: Vec<String> = Film::compile(&format!("table\n{thing}\nshot 1s")).unwrap().proofread().iter().map(|e| e.to_string()).collect();
         assert_eq!(told, [format!("2:{column} {said}")], "{thing}");
+    }
+}
+
+/// What is used in place of an empty definition would be missing without a word.
+#[test]
+fn a_definition_says_something() {
+    for (line, what) in [
+        ("def post", "def post says nothing: what it is made of is indented below it"),
+        ("set kitchen", "what it is made of is indented below it; the place that there is stands by itself: kitchen"),
+        ("fixture lamp2", "fixture lamp2 says nothing"),
+    ] {
+        let e = told(&format!("{line}\nmug\nshot 2s"));
+        assert!(e.len() == 1 && e[0].0 == 1 && e[0].1.contains(what), "{line}: {e:?}");
+    }
+}
+
+#[test]
+fn a_colour_with_a_hyphen_is_not_black() {
+    let e = told("mug navy-blue\nshot 2s");
+    assert!(e.len() == 1 && e[0].1.contains("less than nothing"), "{e:?}");
+    assert_eq!(told("mug red-.1\nshot 2s"), []);
+}
+
+#[test]
+fn what_is_counted_in_steps_of_255_is_refused() {
+    for (line, what) in [("ball 3 rgb(255,0,0)", "rgb takes from 0 to 1 of each colour"), ("film 4k", "film takes a size and a rate")] {
+        let e = told(&format!("{line}\nmug\nshot 2s"));
+        assert!(e.len() == 1 && e[0].1.contains(what), "{line}: {e:?}");
     }
 }

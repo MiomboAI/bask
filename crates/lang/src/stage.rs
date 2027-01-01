@@ -32,6 +32,11 @@ const HANDY: f32 = 40.0;
 /// Direction words shared by lights and the sun: (word, azimuth).
 pub(crate) const FROM: &[(&str, f32)] = &[("front", 0.0), ("left", -68.0), ("right", 68.0), ("back", 180.0)];
 
+/// All that can be said of a light in words, but for the fixtures.
+pub(crate) fn words() -> impl Iterator<Item = &'static str> {
+    FROM.iter().map(|f| f.0).chain(["at", "up", "around", "on", "low", "high", "top", "soft", "hard", "warm", "cool", "near", "far"])
+}
+
 /// Azimuth from words: "back left" lies between back and left.
 pub(crate) struct Bearing {
     pub az: Option<f32>,
@@ -145,6 +150,7 @@ impl Builder<'_> {
                 let v = self.env.value(&a.e, a.span)?;
                 match (v.unit(), v.num()) {
                     (Unit::Kelvin, Some(k)) => o.tint = Some(white(k)),
+                    (Unit::Angle, Some(_)) => return err(a.span, "where a light stands is said by a word in front of the number: light around 45 up 30"),
                     (_, Some(_)) if strong => return err(a.span, "light takes one strength in stops; a place is x,y,z"),
                     (_, Some(s)) => {
                         sizes::check("light", &[s], Measure::STOPS, None, a.span, false)?;
@@ -199,8 +205,7 @@ impl Builder<'_> {
                 _ if self.lib.fixtures.contains_key(w) => o.fixture = self.lib.fixtures[w].clone(),
                 _ if self.lib.defs.contains_key(w) => o.fixture = self.lib.defs[w].clone(),
                 _ => {
-                    let own = FROM.iter().map(|f| f.0).chain(["at", "up", "around", "on", "low", "high", "top", "soft", "hard", "warm", "cool", "near", "far"]);
-                    return err(a.span, unknown("light", w, own, self.lib.fixtures.keys()));
+                    return err(a.span, unknown("light", w, words(), self.lib.fixtures.keys()));
                 }
             }
         }

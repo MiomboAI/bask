@@ -119,6 +119,11 @@ const OTHER: &[&str] =
 /// Lenses that differ from the ordinary one are numbered up to this.
 const LENSES: f32 = 99.0;
 
+/// All that can be said of the camera in words.
+pub(crate) fn words() -> impl Iterator<Item = &'static str> {
+    [FRAMING, HEIGHT, SIDE, MOVES].into_iter().flatten().map(|e| e.0).chain(OTHER.iter().copied())
+}
+
 fn table(t: &[(&'static str, f32)], w: &str) -> Option<(&'static str, f32)> {
     t.iter().copied().find(|e| e.0 == w)
 }
@@ -159,7 +164,7 @@ impl Builder<'_> {
                     (Unit::FStop, Some(f)) => STOP.take(&mut v.fstop, f),
                     _ => Err("camera takes a lens like 50mm and a stop like f2.8 here".into()),
                 }
-                .map_err(|msg| Error { span: at, msg })?;
+                .map_err(|msg| Error::new(at, msg))?;
                 continue;
             };
             if [FRAMING, HEIGHT, SIDE].iter().any(|t| table(t, w).is_some()) || ["up", "around", "fill"].contains(&w.as_str()) {
@@ -214,7 +219,7 @@ impl Builder<'_> {
         let by = sign * if bare { by * 0.01 } else { by };
         let refuse = |why: &str| err(at, format!("{way} by {}%: {why}", told(by.abs() * 100.0)));
         match way {
-            "zoom" if long => LENS.take(&mut None, by * 10.0).map_err(|msg| Error { span: at, msg })?,
+            "zoom" if long => LENS.take(&mut None, by * 10.0).map_err(|msg| Error::new(at, msg))?,
             _ if long => sizes::check(way, &[by], Measure::Place, None, at, false)?,
             "push" if by >= 1.0 => return refuse("that is all the way to what the camera looks at; push 50% goes half of it"),
             "zoom" if by <= -1.0 => return refuse("that leaves nothing of the lens; zoom out 50% shows twice as much"),
@@ -302,9 +307,7 @@ impl Builder<'_> {
                 }
             }
             _ => {
-                let all = [FRAMING, HEIGHT, SIDE, MOVES].concat();
-                let all = all.iter().map(|e| e.0).chain(OTHER.iter().copied());
-                return err(at, unknown("camera", w, all, names.keys()));
+                return err(at, unknown("camera", w, words(), names.keys()));
             }
         }
         Ok(())

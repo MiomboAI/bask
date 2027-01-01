@@ -30,6 +30,11 @@ impl Shelf {
         self.own.insert(d.name.clone(), d.clone());
     }
 
+    /// Those of the film.
+    pub(crate) fn own(&self) -> impl Iterator<Item = &Def> {
+        self.own.values().map(|d| &**d)
+    }
+
     pub fn get(&self, name: &str) -> Option<&Rc<Def>> {
         self.own.get(name).or_else(|| index::find(self.kind, name).map(|i| self.read[i].get_or_init(|| index::read(i))))
     }

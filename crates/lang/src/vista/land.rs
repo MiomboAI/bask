@@ -112,7 +112,7 @@ impl Builder<'_> {
             Ok((terrain(REACH, MOST, &heights, &excess), false))
         };
         Ok(Piece {
-            shape: self.shape(key, &[], mesh).map_err(|msg| Error { span: l.at, msg })?,
+            shape: self.shape(key, &[], mesh).map_err(|msg| Error::new(l.at, msg))?,
             xf: Xf::translate(v.at),
             mats: vec![l.mat.clone()].into(),
             id: v.id,

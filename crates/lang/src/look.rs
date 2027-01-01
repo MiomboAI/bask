@@ -50,6 +50,11 @@ const GOOD_LENS: f32 = 0.1;
 /// Response of an ordinary black-and-white film.
 const PANCHROMATIC: V3 = v3(0.30, 0.52, 0.18);
 
+/// All that can be said of the look in words, but for those of the library.
+pub(crate) fn words() -> impl Iterator<Item = &'static str> {
+    [COLORS, LEANINGS, WHOLE].into_iter().flatten().copied().chain(NUMBERS.iter().map(|n| n.0))
+}
+
 /// Is this definition a look rather than an object?
 pub(crate) fn is_look(d: &Def) -> bool {
     !d.body.is_empty() && d.body.iter().all(|s| matches!(&s.kind, StmtKind::Cmd(c) if c.head == "look"))
@@ -198,8 +203,7 @@ impl Builder<'_> {
                 self.depth -= 1;
                 made?;
             } else {
-                let all = [COLORS, LEANINGS, WHOLE].concat().into_iter().chain(NUMBERS.iter().map(|n| n.0));
-                return err(a.span, unknown("look", w, self.lib.looks.keys(), all));
+                return err(a.span, unknown("look", w, self.lib.looks.keys(), words()));
             }
         }
         Ok(())

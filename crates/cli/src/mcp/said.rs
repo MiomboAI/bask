@@ -64,7 +64,12 @@ fn lists(v: &Json) -> bool {
 }
 
 fn named(name: &str, v: &Json) -> String {
-    if let Json::Text(text) = v { text.clone() } else { format!("{name} {}", flat(v)) }
+    match v {
+        // The line as it should be looks like any other line.
+        Json::Text(text) if name == "mended" => format!("{name}: {}", text.trim()),
+        Json::Text(text) => text.clone(),
+        _ => format!("{name} {}", flat(v)),
+    }
 }
 
 fn flat(v: &Json) -> String {
@@ -94,6 +99,8 @@ mod tests {
         assert_eq!(after.since(&before), "found, seconds 2\nthings:\nshot 1, mug, blue clay, size 1 2 3\nproblems:\nshot 1, it floats\ngone: shot 1, ball\n");
         assert_eq!(before.since(&before), "nothing became different\n");
         assert_eq!(said(r#"{"end":"good","words":[{"word":"mug","takes":[{"name":"h","default":"9"}],"made":["red clay","wood"]}]}"#).text(), "good\nwords:\nmug, takes (h, 9), made red clay, wood\n");
+        let wrong = said(r#"{"end":"film","errors":[{"line":2,"column":1,"message":"unknown object 'cube'","mended":"  box 3"}]}"#);
+        assert_eq!(wrong.only(&["errors"]).text(), "errors:\nline 2, column 1, unknown object 'cube', mended: box 3\n");
         assert_eq!(after.only(&["problems"]).text(), "problems:\nshot 1, it floats\n");
     }
 }

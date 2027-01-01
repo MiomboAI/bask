@@ -57,6 +57,17 @@ pub(crate) fn unit(s: &str) -> Option<(f32, Unit)> {
     })
 }
 
+/// What serves here in place of a sign that other languages have.
+fn sign(ch: char) -> &'static str {
+    match ch {
+        '[' | ']' => "; a place or a size needs no brackets: at 1,2,3",
+        '{' | '}' => "; what belongs to a line is indented below it",
+        ';' => "; the end of the line is enough",
+        '\'' | '‘' | '’' | '“' | '”' => "; text stands between two \"",
+        _ => "",
+    }
+}
+
 /// The tokens of a text that begins at line `first` of its file.
 pub fn lex(src: &str, file: u16, first: u32) -> Result<Vec<Line>> {
     let mut out = vec![];
@@ -107,6 +118,7 @@ pub fn lex(src: &str, file: u16, first: u32) -> Result<Vec<Line>> {
                 Tok::Color(match h.len() {
                     3 => color::hex((v >> 8 & 15) * 0x11_0000 | (v >> 4 & 15) * 0x1100 | (v & 15) * 0x11),
                     6 => color::hex(v),
+                    _ if h.is_empty() => return err(span, "# begins a colour, as #a33; a remark begins with //"),
                     _ => return err(span, "a colour is #rgb or #rrggbb"),
                 })
             } else {
@@ -116,7 +128,7 @@ pub fn lex(src: &str, file: u16, first: u32) -> Result<Vec<Line>> {
                         i += o.len();
                         Tok::Op(o)
                     }
-                    None => return err(span, format!("unexpected character '{ch}'")),
+                    None => return err(span, format!("unexpected character '{ch}'{}", sign(ch))),
                 }
             };
             toks.push(Token { tok, span, spaced });

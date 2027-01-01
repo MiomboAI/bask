@@ -33,6 +33,11 @@ const SIZES: &[(&str, f32)] = &[("small", 0.6), ("large", 1.7), ("big", 1.7), ("
 const WEIGHTS: &[(&str, f32)] = &[("light", 0.68), ("bold", 1.6)];
 const OTHER: &[&str] = &["serif", "sans", "size", "fade", "track", "on"];
 
+/// All that can be said of a title in words.
+pub(crate) fn words() -> impl Iterator<Item = &'static str> {
+    PLACES.iter().map(|p| p.0).chain([SIZES, WEIGHTS].into_iter().flatten().map(|s| s.0)).chain(OTHER.iter().copied())
+}
+
 /// What an author can say about a title.
 struct Wish {
     lines: Vec<String>,
@@ -200,12 +205,11 @@ impl Builder<'_> {
                 }
             } else {
                 // A colour, a time or a size without its name.
-                let known = PLACES.iter().map(|p| p.0).chain(SIZES.iter().map(|s| s.0)).chain(WEIGHTS.iter().map(|s| s.0));
                 let v = match self.env.value(&a.e, a.span) {
                     Ok(v) => v,
                     Err(e) if word.is_empty() => return Err(e),
                     Err(_) => {
-                        return err(a.span, unknown("title", word, known.chain(OTHER.iter().copied()).chain(["\"text\""]), std::iter::empty()))
+                        return err(a.span, unknown("title", word, words().chain(["\"text\""]), std::iter::empty()))
                     }
                 };
                 match (v.unit(), v.num(), v.v3()) {

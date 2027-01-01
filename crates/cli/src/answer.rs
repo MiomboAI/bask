@@ -122,6 +122,7 @@ mod tests {
             let words = line.split(' ').map(|w| match w {
                 "FILM" => film.display().to_string(),
                 "OUT" => out.display().to_string(),
+                "PICTURE" => out.with_extension("png").display().to_string(),
                 w => w.into(),
             });
             let (args, kept) = (Args::parse(words).unwrap(), Mutex::new(vec![]));
@@ -147,9 +148,9 @@ mod tests {
         assert!(end.unwrap_err().to_string().contains("film.em:4:9 unknown object 'nothing'") && told[1].starts_with("line shot 1, 0-1 s: "), "{told:?}");
         let (end, told) = asked(good, "save FILM OUT");
         assert!(end == Ok(End::Good) && told[..2] == ["file box.obj", "file box.mtl"] && told[2].starts_with("line ") && told.len() == 3, "{end:?} {told:?}");
-        let (end, told) = asked("void\nbox 10 at 0,0,0\nshot 1s 50mm on box ev -5", "look FILM --size 32 --spp .25 -o OUT");
+        let (end, told) = asked("void\nbox 10 at 0,0,0\nshot 1s 50mm on box ev -5", "look FILM --size 32 --spp .25 -o PICTURE");
         let at = |what: &str| told.iter().position(|t| t.starts_with(what));
-        assert!(end == Ok(End::Good) && at("remark ! shot 1: ev -5") == Some(0) && at("file box.obj") < at("line ") && at("line ") == Some(told.len() - 1), "{end:?} {told:?}");
+        assert!(end == Ok(End::Good) && at("remark ! shot 1: ev -5") == Some(0) && at("file box.png") < at("line ") && at("line ") == Some(told.len() - 1), "{end:?} {told:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

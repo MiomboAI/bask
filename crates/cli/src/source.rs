@@ -2,26 +2,28 @@
 
 use crate::answer::Wrong;
 use crate::args::Args;
-use em_lang::{Error, Film};
+use em_lang::{mend, Error, Film};
 
 pub struct Source {
     file: String,
+    text: String,
     pub film: Film,
 }
 
 impl Source {
     pub fn open(args: &Args) -> Result<Source, Wrong> {
-        let film = Film::compile(&args.source()?).map_err(|e| Wrong::film(args.file(), e))?;
+        let text = args.source()?;
+        let film = Film::compile(&text).map_err(|e| Wrong::film(args.file(), mend(&text, e)))?;
         if film.is_blank() {
             let told = format!("{}: there is nothing in it to be filmed; say what there is and for how long, as in 'mug' and, on a line of its own, 'shot 4s'", args.file());
             return Err(Wrong::Film { told, errors: vec![] });
         }
-        Ok(Source { file: args.file().into(), film })
+        Ok(Source { file: args.file().into(), text, film })
     }
 
     #[cfg(test)]
     pub fn of(text: &str) -> Source {
-        Source { file: "film.em".into(), film: Film::compile(text).unwrap_or_else(|e| panic!("{}", Wrong::film("film.em", e))) }
+        Source { file: "film.em".into(), text: text.into(), film: Film::compile(text).unwrap_or_else(|e| panic!("{}", Wrong::film("film.em", e))) }
     }
 
     /// The shots asked for: one, or all.
@@ -39,6 +41,6 @@ impl Source {
     /// film, so that it can be put right in one go.
     pub fn report(&self, errors: Vec<Error>) -> Wrong {
         let all = self.film.proofread();
-        Wrong::film(&self.file, if all.is_empty() { errors } else { all })
+        Wrong::film(&self.file, mend(&self.text, if all.is_empty() { errors } else { all }))
     }
 }

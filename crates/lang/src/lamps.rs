@@ -30,13 +30,13 @@ pub const LAMPS: &[Lamp] = &[
     // facing +z. `fade` darkens its edge, `focus` narrows its beam.
     Lamp {
         name: "panel",
-        params: &[("size", D::Size), ("nits", D::Much(5000.0)), ("kelvin", D::Num(5600.0)), ("focus", D::Much(0.0)), ("fade", D::Much(0.0)), ("round", D::Off), ("hidden", D::Off)],
+        params: &[("size", D::Size(2)), ("nits", D::Much(5000.0)), ("kelvin", D::Num(5600.0)), ("focus", D::Much(0.0)), ("fade", D::Much(0.0)), ("round", D::Off), ("hidden", D::Off)],
     },
     // A cloud: density is an expression over p and t. With `nits` it glows, and
     // sheds the light it shows.
     Lamp {
         name: "vapor",
-        params: &[("size", D::Size), ("density", D::Field), ("thick", D::Much(0.05)), ("dark", D::Much(0.0)), ("phase", D::Num(0.5)), ("nits", D::Much(0.0)), ("kelvin", D::Num(1900.0))],
+        params: &[("size", D::Size(3)), ("density", D::Field), ("thick", D::Much(0.05)), ("dark", D::Much(0.0)), ("phase", D::Num(0.5)), ("nits", D::Much(0.0)), ("kelvin", D::Num(1900.0))],
     },
 ];
 

@@ -25,8 +25,8 @@ use std::f32::consts::{PI, TAU};
 pub enum D {
     /// A number that must be given.
     Req,
-    /// One to three lengths, which must be given.
-    Size,
+    /// One to so many lengths, which must be given.
+    Size(usize),
     /// Letters, which must be given.
     Text,
     Num(f32),
@@ -294,7 +294,7 @@ use D::*;
 pub const PRIMS: &[Prim] = &[
     Prim {
         name: "box",
-        params: &[("size", Size), ("round", Much(-1.0)), ("hole", Holes)],
+        params: &[("size", Size(3)), ("round", Much(-1.0)), ("hole", Holes)],
         points: false,
         make: |a| {
             let s = a.size("size");
@@ -398,7 +398,7 @@ pub const PRIMS: &[Prim] = &[
         // point. The line of its foot may be `uneven`, each `seed` in its own
         // way.
         name: "bead",
-        params: &[("size", Size), ("slope", Num(0.0)), ("tail", Much(0.0)), ("uneven", Much(0.0)), ("seed", Num(0.0)), ("seg", Much(0.0))],
+        params: &[("size", Size(3)), ("slope", Num(0.0)), ("tail", Much(0.0)), ("uneven", Much(0.0)), ("seed", Num(0.0)), ("seg", Much(0.0))],
         points: false,
         make: |a| {
             let s = a.size("size");
@@ -426,7 +426,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "sheet",
-        params: &[("size", Size)],
+        params: &[("size", Size(2))],
         points: false,
         make: |a| {
             let v = a.size("size");
@@ -519,7 +519,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "height",
-        params: &[("size", Size), ("field", Field), ("res", Much(0.0))],
+        params: &[("size", Size(2)), ("field", Field), ("res", Much(0.0))],
         points: false,
         make: |a| {
             let s = a.size("size");
@@ -540,7 +540,7 @@ pub const PRIMS: &[Prim] = &[
         // expressions is their intersection. `cut` takes away where it is
         // positive and shows the `inner` material there.
         name: "solid",
-        params: &[("size", Size), ("field", Fields), ("cut", Fields), ("inner", Mat), ("res", Much(0.0))],
+        params: &[("size", Size(3)), ("field", Fields), ("cut", Fields), ("inner", Mat), ("res", Much(0.0))],
         points: false,
         make: |a| {
             let functions = a.functions.as_ref().ok_or("solid takes expressions over p")?;

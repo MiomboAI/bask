@@ -67,6 +67,16 @@ pub(crate) fn clouds(s: &Sky) -> &'static str {
     all.min_by(|a, b| off(&a.1).total_cmp(&off(&b.1))).expect("there are words for it").0
 }
 
+/// All that can be said in words behind `head`: the sky, the sun, the moon, haze or wind.
+pub(crate) fn words(head: &str) -> Vec<&'static str> {
+    match head {
+        "sky" => CLOUDS.iter().map(|k| k.0).chain(["hazy", "night"]).collect(),
+        "haze" => FOG.iter().map(|f| f.0).chain(["low", "high"]).collect(),
+        "wind" => WINDS.iter().map(|w| w.0).chain(FROM.iter().map(|f| f.0)).collect(),
+        _ => HEIGHTS.iter().map(|h| h.0).chain(["dawn", "up", "around"]).chain(FROM.iter().map(|f| f.0)).collect(),
+    }
+}
+
 impl Builder<'_> {
     /// Gather the statements about light and air outdoors; no `Env` if none
     /// of them speaks of a sky. Between walls haze is dust and hangs evenly,
@@ -136,12 +146,7 @@ impl Builder<'_> {
                 } else if word == "night" {
                     sky.moon = true;
                 } else {
-                    let own: Vec<&str> = match head {
-                        "sky" => CLOUDS.iter().map(|k| k.0).chain(["hazy", "night"]).collect(),
-                        "haze" => FOG.iter().map(|f| f.0).chain(["low", "high"]).collect(),
-                        _ => HEIGHTS.iter().map(|h| h.0).chain(["dawn", "up", "around"]).chain(FROM.iter().map(|f| f.0)).collect(),
-                    };
-                    return err(a.span, unknown(head, word, own, std::iter::empty()));
+                    return err(a.span, unknown(head, word, words(head), std::iter::empty()));
                 }
             }
             match head {

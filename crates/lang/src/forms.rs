@@ -96,7 +96,7 @@ impl Builder<'_> {
     pub(crate) fn hulled(&mut self, c: &Cmd, at: Span, names: &Names) -> Result<(Group, Place)> {
         let got = self.arguments(HULL, &[], true, &c.args, names)?;
         let all = self.dressed(HULL, &got, |b| Ok(b.block(&c.body, None, &mut Names::new())))?;
-        let failed = |msg| Error { span: at, msg };
+        let failed = |msg| Error::new(at, msg);
         let mut points = Args { points: got.points, ..Args::default() }.places().map_err(failed)?;
         points.extend(all.solids().flat_map(|(p, xf)| p.shape.mesh.p.iter().map(move |q| xf.point(*q))));
         let mats = all.pieces.first().map_or(vec![], |p| vec![p.mats[0].clone()]);

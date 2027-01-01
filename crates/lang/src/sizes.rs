@@ -52,7 +52,7 @@ impl Measure {
     pub fn built_in(name: &str, d: D) -> Measure {
         match d {
             D::Req if COUNTS.contains(&name) => Measure::Count,
-            D::Req | D::Size => Measure::Length,
+            D::Req | D::Size(_) => Measure::Length,
             D::Much(usual) if usual > 0.0 && LENGTHS.contains(&name) => Measure::Length,
             D::Much(_) => Measure::Share,
             _ => Measure::Free,

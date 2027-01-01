@@ -155,11 +155,29 @@ Natural phrasings are accepted in `idiom.rs`, one table line each, never by
 special cases further down. Errors are one line and name the author's own line
 and column. What a word was meant to be that nothing goes by is worked out in
 `meant.rs` and nowhere else: whoever comes upon one asks there, `em` too. It offers
-a word only where the hand may have slipped. Nothing that is accepted may be
-without effect: a word or value that would be ignored is an error. The card
-(`LANGUAGE.md`, printed by `em card`) is all an author reads: its first page for
-any film, the page of a topic when it is needed. `tests/card.rs` runs what it
-says.
+a word only where the hand may have slipped. A word that is right and stands in the
+wrong place is told where it goes (`whereabouts.rs`, from the lists that the
+statements themselves read), and for one that there is not `instead.rs` has what
+comes nearest in meaning. That table is written by hand, from films that failed.
+
+Whoever shows errors passes them through `mend`, which adds to each the line as it
+should stand there. `foreign/` turns a line step by step into what it may mean here,
+each step for one way of writing: brackets and keys of other languages, units, colours
+of style sheets, plain English, the order of words. Every line that comes out is then
+tried in the film, together with the lines it needs and no others, since a whole film
+takes seconds. Only if a single one compiles, and has all numbers and texts of the old
+one in it, is it offered; of several all are named and none is offered. A wrong line is
+worse than none, so a step leaves alone what it does not know. Words alone are not
+enough: elsewhere a ball is where its middle is, the height may come last and lengths be
+in metres (`space`, `dwarfed`). Where no line comes out `advice` says what the line as a
+whole was about, if the first wrong word in it does not lead there. A new way of writing
+is a row in a table or a step of its own, and both kinds of lines belong in
+`tests/mending.rs`: those that are put right and those that must not be.
+
+Nothing that is accepted may be without effect: a word or value that would be ignored is
+an error. The card (`LANGUAGE.md`, printed by `em card`) is all an author reads: its
+first page for any film, the page of a topic when it is needed. `tests/card.rs` runs
+what it says.
 
 Statements about physics only leave an `Order` in their group. `Physics` plays
 all orders of a shot out against everything else in it, once, from scene time

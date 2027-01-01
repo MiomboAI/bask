@@ -36,7 +36,7 @@ impl<'a> Blocks<'a> {
     /// The block that begins with `first`.
     fn inner(&mut self, first: &'a Line) -> Vec<Stmt> {
         if self.deep == limits::BLOCKS {
-            self.errors.push(Error { span: first.toks[0].span, msg: format!("blocks stand inside each other {} deep at most", limits::BLOCKS) });
+            self.errors.push(Error::new(first.toks[0].span, format!("blocks stand inside each other {} deep at most", limits::BLOCKS)));
             self.at = self.lines.len();
             return vec![];
         }
@@ -80,11 +80,11 @@ impl<'a> Blocks<'a> {
             }
             match chain {
                 Some(limits::BRACKETS) => {
-                    self.errors.push(Error { span: line.toks[0].span, msg: format!("an if goes on with {} else at most", limits::BRACKETS) });
+                    self.errors.push(Error::new(line.toks[0].span, format!("an if goes on with {} else at most", limits::BRACKETS)));
                     self.at = self.lines.len();
                 }
                 Some(n) => *last_else(out.last_mut().expect("holds the chain"), n) = made,
-                None => self.errors.push(Error { span: line.toks[0].span, msg: "else without if".into() }),
+                None => self.errors.push(Error::new(line.toks[0].span, "else without if")),
             }
             chain = chain.filter(|_| forks).map(|n| n + 1);
         }
@@ -125,7 +125,10 @@ fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
     let Tok::Name(head) = &t[0].tok else {
         return err(span, match (&t[0].tok, t.get(1).map(|n| &n.tok)) {
             (Tok::Num(n, Unit::FStop), Some(Tok::Op("="))) => format!("f{n} is how far a lens is open, so no name for a thing: call it a{n}"),
-            (Tok::Num(..), Some(Tok::Name(what))) => format!("a line starts with a word; several of a thing are, say: row 3 {what}"),
+            (Tok::Num(..), Some(Tok::Name(what))) => {
+                let one = what.strip_suffix('s').filter(|one| !["s", "e"].iter().any(|end| one.ends_with(end))).unwrap_or(what);
+                format!("a line starts with a word; several of a thing are, say: row 3 {one}")
+            }
             _ => "a line starts with a word".into(),
         });
     };

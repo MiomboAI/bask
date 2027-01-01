@@ -9,6 +9,7 @@ use em_render::Settings;
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::ops::RangeInclusive;
+use std::path::Path;
 
 #[derive(Debug)]
 pub struct Args {
@@ -29,6 +30,8 @@ pub struct Form {
 }
 
 pub const FILE: Form = Form { sign: "FILE", like: "a file", fits: |_| true };
+pub const PICTURE: Form = Form { sign: "FILE", like: "a file that ends in .png", fits: |v| ends(v, "png") };
+pub const SOUND: Form = Form { sign: "FILE", like: "a file that ends in .wav", fits: |v| ends(v, "wav") };
 pub const NAME: Form = Form { sign: "NAME", like: "a name, as mug", fits: |_| true };
 pub const NAMES: Form = Form { sign: "A,B,..", like: "names, as mug,honey", fits: |_| true };
 pub const WHOLE: Form = Form { sign: "N", like: "a whole number, 1 or more", fits: |v| v.parse::<u32>().is_ok_and(|n| n > 0) };
@@ -44,6 +47,11 @@ pub const SIZE: Form = Form { sign: "W[xH]", like: "a width from 16 to 8192, or 
 
 /// Pixels along one side of a picture.
 const PIXELS: RangeInclusive<usize> = 16..=8192;
+
+/// Whoever writes another ending expects another kind of file. None at all promises nothing.
+fn ends(file: &str, ending: &str) -> bool {
+    Path::new(file).extension().is_none_or(|e| e.eq_ignore_ascii_case(ending))
+}
 
 fn number(v: &str) -> Option<f32> {
     v.trim().trim_end_matches('s').parse().ok().filter(|v: &f32| v.is_finite())
@@ -203,6 +211,17 @@ mod tests {
         let a = parse("look a.em").unwrap();
         assert_eq!((a.num("spp"), a.get("o"), a.get("size"), a.on("spp")), (Some(24.0), Some("look.png"), None, false));
         assert_eq!(parse("look a.em --spp 2 -o b.png").unwrap().num("spp"), Some(2.0));
+    }
+
+    /// A picture is always a PNG and a sound a WAV: under another name nobody could open them.
+    #[test]
+    fn a_file_is_what_its_name_says() {
+        for line in ["look a.em -o b.jpg", "light study -o b.exr", "hear a.em -o b.mp3"] {
+            assert!(parse(line).unwrap_err().contains("that ends in ."), "{line}");
+        }
+        for line in ["look a.em -o b.PNG", "look a.em -o ../b", "hear a.em -o b.wav"] {
+            assert!(parse(line).is_ok(), "{line}");
+        }
     }
 
     #[test]

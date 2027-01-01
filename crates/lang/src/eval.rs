@@ -502,6 +502,11 @@ impl Env {
     }
 
     fn binary(&mut self, op: BinOp, a: Val, b: Val, at: Span) -> Result<Val> {
+        // `navy-blue` is one colour to whoever writes it, and black to a computer.
+        let less = |x: &[S; 3], y: &[S; 3]| x.iter().zip(y).any(|(x, y)| matches!((x, y), (S::K(x), S::K(y)) if x < y));
+        if matches!((op, &a, &b), (BinOp::Sub, Val::Color(x), Val::Color(y)) if less(x, y)) {
+            return err(at, "one colour less another is less than nothing; one of them is enough, or a mixture: mix(navy,blue,.5)");
+        }
         // The opposite of a comparison is one minus it.
         let (op, not) = match op {
             BinOp::Le => (BinOp::Gt, true),

@@ -5,9 +5,9 @@
 //! right and that nobody knows here is not made better by the one that looks most like it: whoever
 //! writes `night` does not mean `knight`, and would go looking for the mistake in the wrong place.
 
-/// What other programs call the plain bodies, and how one is made of several. Lines further down
-/// may go by these names, so they are told and not replaced.
-const ELSEWHERE: &[(&str, &str)] = &[("sphere", "ball"), ("cube", "box"), ("cuboid", "box"), ("cylinder", "cyl"), ("circle", "disc"), ("plane", "sheet"), ("pipe", "tube"), ("union", "join"), ("difference", "cut"), ("subtract", "cut")];
+use crate::instead;
+use crate::place::RELATIONS;
+use crate::whereabouts::{self, is_ours};
 
 /// So many words are read at a glance.
 const FEW: usize = 28;
@@ -17,41 +17,105 @@ const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
 /// The word among these that was meant by one that is spelt wrong.
 pub fn nearest<'a>(word: &str, among: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    // A name that begins with a sign is of use only within the library or the program.
-    let words = among.filter(|c| c.starts_with(char::is_alphabetic));
-    let best = words.filter_map(|c| Some((closeness(word, c)?, c))).min().map(|(_, c)| c);
-    // If it is one of them, something else is wrong with it.
-    best.filter(|c| *c != word)
+    likely(word, among).first().copied()
 }
 
-/// The same in words, to go behind what is wrong; nothing if there is none.
+/// All that are equally likely to have been meant; none if it is one of these words itself: then
+/// something else is wrong with it.
+pub(crate) fn likely<'a>(word: &str, among: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    // A name that begins with a sign is of use only within the library or the program.
+    let words = among.filter(|c| c.starts_with(char::is_alphabetic));
+    let mut near: Vec<(usize, &str)> = words.filter_map(|c| Some((closeness(word, c)?, c))).collect();
+    near.sort();
+    near.dedup();
+    let least = near.first().map(|n| n.0);
+    near.into_iter().filter(|n| Some(n.0) == least).map(|n| n.1).take_while(|n| *n != word).collect()
+}
+
+/// The same where a mistake would be worse than no answer: only what the hand or the ear does by
+/// itself counts, two letters that changed places, one that is doubled or one vowel for another.
+/// Any other slip may just as well lead to a word of its own, as from brush to bush, unless the
+/// word is long.
+pub(crate) fn sure<'a>(word: &str, among: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let sorted = |w: &str| {
+        let mut all: Vec<char> = w.chars().collect();
+        all.sort();
+        all
+    };
+    let single = |w: &str| {
+        let mut all: Vec<char> = w.chars().collect();
+        all.dedup();
+        all
+    };
+    let bare = |w: &str| w.replace(['a', 'e', 'i', 'o', 'u', 'y'], "a");
+    let n = word.len();
+    // A number belongs to what was meant: `around0` is not `around`.
+    let digits = |w: &str| w.chars().filter(char::is_ascii_digit).collect::<String>();
+    let by_itself = |c: &str| sorted(c) == sorted(word) || single(c) == single(word) || n > 5 && bare(c) == bare(word);
+    likely(word, among).into_iter().filter(|c| digits(c) == digits(word)).filter(|c| by_itself(c) || n > 9 || n > 6 && closeness(word, c) == Some(1)).collect()
+}
+
+/// The same in words, to go behind what is wrong; nothing if there is none, or if the word is
+/// one of the language that stands in the wrong place.
 pub fn hint<'a>(word: &str, among: impl Iterator<Item = &'a str>) -> String {
-    nearest(word, among).map_or(String::new(), |n| format!(" (did you mean {n}?)"))
+    nearest(word, among).filter(|_| !is_ours(word)).map_or(String::new(), |n| format!(" (did you mean {n}?)"))
 }
 
 /// The answer to a name of which there is nothing `among` those of its `kind`.
 pub(crate) fn no_such<'a>(kind: &str, word: &str, among: impl Iterator<Item = &'a str>) -> String {
-    format!("unknown {kind} '{word}'{}", hint(word, among))
+    let other = if kind == "object" { instead::say(instead::LINES, word) } else { None };
+    let answer = format!("unknown {kind} '{word}'{}", other.unwrap_or_else(|| hint(word, among)));
+    // `mug at night`
+    match whereabouts::told(word).filter(|_| kind == "name" && answer.ends_with('\'')) {
+        Some(lines) => format!("{answer}; it belongs elsewhere: {lines}"),
+        None => answer,
+    }
 }
 
-/// The answer to a line that begins with a thing there is not.
+/// The answer to a line that begins with a word with which none can.
 pub(crate) fn no_thing<'a>(word: &str, among: impl Iterator<Item = &'a str>) -> String {
-    let elsewhere = ELSEWHERE.iter().find(|p| p.0 == word).map(|p| p.1);
-    match elsewhere.or_else(|| nearest(word, among)) {
-        Some(n) => format!("unknown object '{word}' (did you mean {n}?)"),
-        None => format!("unknown object '{word}'; make it with: def {word}"),
+    let all: Vec<&str> = among.collect();
+    let one = word.strip_suffix('s').filter(|one| all.contains(one) && instead::say(instead::LINES, word).is_none());
+    if let Some(one) = one {
+        return format!("unknown object '{word}': several of a thing are, say: row 3 {one}, or scatter 9 {one}");
+    }
+    let answer = no_such("object", word, all.into_iter());
+    if !answer.ends_with('\'') {
+        return answer;
+    }
+    if let Some(other) = instead::say(instead::QUALITIES, word) {
+        return answer + &other;
+    }
+    match whereabouts::told(word) {
+        Some(lines) => format!("{word} does not begin a line, it stands behind another word: {lines}"),
+        None => format!("{answer}; em words lists all there are, and def {word} makes one of your own"),
     }
 }
 
 /// The answer to a word that `head` does not know: the one it was meant to
-/// be, or else the words that are its `own`. It takes those of `more` too,
+/// be, or where it belongs, or else the words that are its `own`. It takes those of `more` too,
 /// but they are too many to tell.
-pub(crate) fn unknown<'a>(head: &str, word: &str, own: impl IntoIterator<Item = &'a str>, more: impl Iterator<Item = &'a str>) -> String {
+pub(crate) fn unknown<'a, 'b>(head: &str, word: &str, own: impl IntoIterator<Item = &'a str>, more: impl Iterator<Item = &'b str>) -> String {
     let own: Vec<&str> = own.into_iter().collect();
-    match nearest(word, own.iter().copied().chain(more)) {
-        Some(n) => format!("{head} does not know '{word}' (did you mean {n}?)"),
-        None if (1..=FEW).contains(&own.len()) => format!("{head} does not know '{word}'; it takes {}", own.join(" ")),
-        None => format!("{head} does not know '{word}'"),
+    let answer = format!("{head} does not know '{word}'");
+    let others = match head {
+        "camera" => instead::SHOTS,
+        "light" => instead::LIGHTS,
+        _ if whereabouts::is_statement(head) => instead::REST,
+        _ => instead::QUALITIES,
+    };
+    // `mug x3`
+    let times = word.strip_prefix('x').is_some_and(|n| n.parse::<usize>().is_ok());
+    let meant = instead::say(others, if times { "times" } else { word }).unwrap_or_else(|| hint(word, own.iter().copied().chain(more.map(|w| w as &str))));
+    if !meant.is_empty() {
+        return answer + &meant;
+    }
+    // `sun low in the west`: where a thing stands is no help for a sun.
+    let other = whereabouts::told(word).filter(|_| !(RELATIONS.contains(&word) && whereabouts::is_statement(head)));
+    match other {
+        Some(lines) => format!("{answer}; it belongs elsewhere: {lines}"),
+        None if (1..=FEW).contains(&own.len()) => format!("{answer}; it takes {}", own.join(" ")),
+        None => answer,
     }
 }
 

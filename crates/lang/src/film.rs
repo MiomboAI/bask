@@ -9,7 +9,7 @@ use crate::bodies::BODIES;
 use crate::forms::FORMS;
 use crate::group::{Group, Solid};
 use crate::idiom;
-use crate::idle::idle;
+use crate::idle::{hollow, idle};
 use crate::lexicon::{self, may_be_off, Entry, File, Kind};
 use crate::limits;
 use crate::listed::{self, gathered, Listed};
@@ -144,7 +144,7 @@ fn take_fades(body: &mut Vec<Stmt>, errors: &mut Vec<Error>) -> [f32; 2] {
             return true;
         }
         let mut way = 1;
-        let mut wrong = |span| errors.push(Error { span, msg: "fade is written: fade in 1s, fade out 2s".into() });
+        let mut wrong = |span| errors.push(Error::new(span, "fade is written: fade in 1s, fade out 2s"));
         if c.args.is_empty() {
             wrong(s.span);
         }
@@ -175,7 +175,7 @@ fn flight(c: &Cmd, span: Span) -> Result<Flight, Error> {
     let (mut pace, mut off, mut after) = (None, None, None);
     let mut args = c.args.iter();
     while let Some(a) = args.next() {
-        let wrong = |msg: &str| Err(Error { span: a.span, msg: msg.into() });
+        let wrong = |msg: &str| Err(Error::new(a.span, msg));
         match &a.e {
             Expr::Name(n) if n == "off" || n == "on" => match off.replace(n == "off") {
                 Some(before) if before != (n == "off") => return wrong("in one shot the lamps go on or off, not both"),
@@ -195,7 +195,7 @@ fn flight(c: &Cmd, span: Span) -> Result<Flight, Error> {
             _ => return wrong("flight is written: flight 1ns, or flight 1ns off after 4s"),
         }
     }
-    let pace = pace.ok_or(Error { span, msg: "flight takes the time that one second shows: flight 1ns".into() })?;
+    let pace = pace.ok_or(Error::new(span, "flight takes the time that one second shows: flight 1ns"))?;
     Ok(Flight { pace, after: after.unwrap_or(0.0), off: off == Some(true) })
 }
 
@@ -241,7 +241,7 @@ impl Film {
         for s in idiom::canonical(parse(src, 0)?, &f.lib) {
             let c = match &s.kind {
                 StmtKind::Def(d) if d.role == Role::Object && !is_look(d) && is_taken(&d.name) => {
-                    errors.push(Error { span: d.span, msg: format!("{} is a word of the language itself: give your own thing another name", d.name) });
+                    errors.push(Error::new(d.span, format!("{} is a word of the language itself: give your own thing another name", d.name)));
                     continue;
                 }
                 _ if f.define(&s) => continue,
@@ -257,7 +257,7 @@ impl Film {
                         match &a.e {
                             Expr::Tuple(v) => match v[..] {
                                 [Expr::Num(w, _), Expr::Num(h, _)] => (f.w, f.h) = (w as usize & !1, h as usize & !1),
-                                _ => errors.push(Error { span: a.span, msg: "film takes a size like 1920x1080".into() }),
+                                _ => errors.push(Error::new(a.span, "film takes a size like 1920x1080")),
                             },
                             // A bare number is a rate too, unless it can only be a shape.
                             Expr::Num(r, unit) if *unit == Unit::Rate || *r > 5.0 => {
@@ -265,18 +265,18 @@ impl Film {
                                     f.fps = *r;
                                 } else {
                                     let msg = format!("a film has {} to {} pictures a second, not {r}: film 24fps", limits::RATE.start(), limits::RATE.end());
-                                    errors.push(Error { span: a.span, msg });
+                                    errors.push(Error::new(a.span, msg));
                                 }
                             }
                             // `film 2.39` keeps the width and sets the shape. A
                             // height that comes out whole may be a hair short.
-                            Expr::Num(r, _) => f.h = (f.w as f32 / r + 0.01) as usize & !1,
-                            _ => errors.push(Error { span: a.span, msg: "film takes a size and a rate: film 1920x1080 24fps".into() }),
+                            Expr::Num(r, Unit::None | Unit::Clock) => f.h = (f.w as f32 / r + 0.01) as usize & !1,
+                            _ => errors.push(Error::new(a.span, "film takes a size and a rate: film 1920x1080 24fps")),
                         }
                     }
                     if ![f.w, f.h].iter().all(|side| limits::SIDE.contains(side)) {
                         let msg = format!("each side of a film has {} to {} pixels: film 1920x1080", limits::SIDE.start(), limits::SIDE.end());
-                        errors.push(Error { span: s.span, msg });
+                        errors.push(Error::new(s.span, msg));
                     }
                 }
                 "shot" => {
@@ -285,13 +285,13 @@ impl Film {
                     for a in &c.args {
                         match &a.e {
                             Expr::Num(d, _) if from => shot.start = *d,
-                            Expr::Num(d, _) if !SHOT.contains(d) => errors.push(Error { span: a.span, msg: format!("a shot takes from {} to {} seconds, not {d}", SHOT.start(), SHOT.end()) }),
+                            Expr::Num(d, _) if !SHOT.contains(d) => errors.push(Error::new(a.span, format!("a shot takes from {} to {} seconds, not {d}", SHOT.start(), SHOT.end()))),
                             Expr::Num(d, _) => match length.replace(*d) {
                                 None => shot.dur = *d,
-                                Some(one) => errors.push(Error { span: a.span, msg: format!("two lengths for one shot: {one}s and {d}s; a lens is written 85mm") }),
+                                Some(one) => errors.push(Error::new(a.span, format!("two lengths for one shot: {one}s and {d}s; a lens is written 85mm"))),
                             },
                             Expr::Name(n) if n == "from" => from = true,
-                            _ => errors.push(Error { span: a.span, msg: "shot takes a length: shot 4s, or shot 4s from 10s".into() }),
+                            _ => errors.push(Error::new(a.span, "shot takes a length: shot 4s, or shot 4s from 10s")),
                         }
                     }
                     shot.fade = take_fades(&mut shot.body, &mut errors);
@@ -396,7 +396,6 @@ impl Film {
         lexicon::like(&self.lib, STD, word)
     }
 
-    #[cfg(test)]
     pub(crate) fn library(&self) -> &Library {
         &self.lib
     }
@@ -720,6 +719,7 @@ fn is_sky(c: &Cmd) -> bool {
 fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Builder<'c>, Moment) {
     cache.shapes.new_instant(t);
     let mut b = Builder::new(&film.lib, cache);
+    b.errors.extend(hollow(&film.lib));
     b.env.clock = Clock { t, dur: film.shots[shot].dur };
     // Of all shots together, as they share what they have in common.
     b.flies = film.shots.iter().any(Shot::flies);
@@ -900,7 +900,7 @@ impl Stage<'_> {
         for f in frames {
             if let Some(stir) = first.stirs(&self.scene(f)?) {
                 let what = self.stirring(stir, f)?;
-                return Err(vec![Error { span, msg: format!("light on its way needs a shot in which all stands still, and here {what}") }]);
+                return Err(vec![Error::new(span, format!("light on its way needs a shot in which all stands still, and here {what}"))]);
             }
         }
         Ok(Some(flight))

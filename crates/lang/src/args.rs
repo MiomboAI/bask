@@ -11,7 +11,7 @@ use crate::meant::{no_such, unknown};
 use crate::place::{Level, Place, RELATIONS};
 use crate::sims::begins;
 use crate::sizes::{self, Measure};
-use crate::value::Val;
+use crate::value::{Val, S};
 use crate::worked::{meant, OPEN, WORKS};
 use em_base::v3;
 use std::collections::HashMap;
@@ -23,8 +23,8 @@ pub enum Want {
     Value,
     /// A single number.
     Number,
-    /// Up to three lengths: `box 3,2,1`.
-    Size,
+    /// Up to so many lengths: `box 3,2,1`.
+    Size(usize),
     /// Letters in quotes.
     Text,
     Color,
@@ -50,14 +50,14 @@ pub enum Want {
 impl Want {
     /// May a value be meant for it that has no name in front?
     fn is_open(self) -> bool {
-        matches!(self, Want::Value | Want::Number | Want::Size | Want::Text | Want::Color)
+        matches!(self, Want::Value | Want::Number | Want::Size(_) | Want::Text | Want::Color)
     }
 
     /// Is that the kind of value it takes?
     pub fn suits(self, v: &Val) -> bool {
         match self {
             Want::Number | Want::Named | Want::Amount => matches!(v, Val::Num(..)),
-            Want::Size => matches!(v, Val::Num(..) | Val::Vec(_)),
+            Want::Size(most) => matches!(v, Val::Num(..)) || matches!(v, Val::Vec(all) if all.len() <= most),
             Want::Text => matches!(v, Val::Text(_)),
             Want::Color => matches!(v, Val::Color(_)),
             Want::Value | Want::Thing => true,
@@ -68,12 +68,21 @@ impl Want {
     fn what(self) -> &'static str {
         match self {
             Want::Number | Want::Named | Want::Amount => "a number",
-            Want::Size => "one to three lengths",
+            Want::Size(2) => "one or two lengths",
+            Want::Size(_) => "one to three lengths",
             Want::Text => "text in quotes",
             Want::Color => "a colour",
             Want::Mat => "a material, a colour or a treatment",
             Want::Field | Want::Fields => "an expression over p",
             Want::Value | Want::Thing | Want::Switch | Want::Holes => "a value",
+        }
+    }
+
+    /// What it takes, and that `v` is not of that kind.
+    fn refuses(self, v: &Val) -> String {
+        match (self, v) {
+            (Want::Size(_), Val::Vec(all)) => format!("{}, not {}", self.what(), all.len()),
+            _ => format!("{}, not {}", self.what(), v.what()),
         }
     }
 }
@@ -356,7 +365,7 @@ impl Builder<'_> {
                 };
                 g.said.push(l.remark(from, m.clone()));
                 let all = g.parts.entry(name.clone()).or_default();
-                *all = std::mem::take(all).over(m).map_err(|two| Error { span: at, msg: format!("{w} is given two materials, {two}") })?;
+                *all = std::mem::take(all).over(m).map_err(|two| Error::new(at, format!("{w} is given two materials, {two}")))?;
             }
             // `say HELLO` is an easy slip.
             Want::Text if !next.is_some_and(|a| self.has_value(&a.e)) => {
@@ -514,7 +523,7 @@ impl Builder<'_> {
     /// `with tea 70%`, `with water 4cm`: the liquid, and how full it is.
     fn contents(&mut self, l: &mut Line) -> Result<(MatRef, Level)> {
         let Some(m) = l.next().and_then(|a| self.own_material(&a.e).or_else(|| self.library_material(&a.e))) else {
-            return err(l.here().span, "with takes a liquid, as in: glass with water 70%");
+            return err(l.here().span, "with takes a liquid, as in: glass with water 70%; a thing has a line of its own, as in: flower in vase");
         };
         l.i += 2;
         let Some(a) = l.args.get(l.i).filter(|a| self.is_amount(&a.e, l)) else { return Ok((m, Level::default())) };
@@ -555,7 +564,7 @@ impl Builder<'_> {
         };
         let at = l.here().span;
         l.i += 1 + target.is_some() as usize;
-        g.place.relate(w, target).map_err(|msg| Error { span: at, msg })?;
+        g.place.relate(w, target).map_err(|msg| Error::new(at, msg))?;
         Ok(true)
     }
 
@@ -599,6 +608,9 @@ impl Builder<'_> {
         let from = l.i;
         let v = self.value(l, w)?;
         let at = l.args[from + 1].span;
+        if w == "color" {
+            in_steps(&v, at)?;
+        }
         if let Some(takes) = misfit(w, &v) {
             return err(at, format!("{w} takes {takes}, not {}", v.what()));
         }
@@ -635,6 +647,7 @@ impl Builder<'_> {
         let v = self.read(l, here)?;
         let from = Origin { at: *at, timed: l.timed };
         if let Val::Color(_) = v {
+            in_steps(&v, *at)?;
             // Something with a colour of its own knows better where it goes.
             if l.wants("color").is_some_and(|w| w.suits(&v)) {
                 l.once("color", *at)?;
@@ -664,10 +677,14 @@ impl Builder<'_> {
             }
         }
         // `box 3 2 1` is `box 3,2,1`.
-        if let Some(size) = g.vals.get_mut("size").filter(|_| l.wants("size") == Some(Want::Size)) {
-            let all = [size.parts(), v.parts()].concat();
-            if !v.parts().is_empty() && all.len() <= 3 {
-                *size = Val::Vec(all);
+        if let Some(kind @ Want::Size(most)) = l.wants("size") {
+            let said = g.vals.get("size").map_or(vec![], Val::parts);
+            let all = [said, v.parts()].concat();
+            if all.len() > most {
+                return err(*at, format!("{} takes {}", l.head, kind.refuses(&Val::Vec(all))));
+            }
+            if !v.parts().is_empty() {
+                g.vals.insert("size".into(), Val::Vec(all));
                 g.origins.entry("size".into()).and_modify(|o| o.timed |= l.timed);
                 return Ok(true);
             }
@@ -739,6 +756,13 @@ fn set(l: &Line, g: &mut Got, from: usize, name: &str, v: Val) -> Result<()> {
     Ok(())
 }
 
+/// A surface gives back no more than comes: whoever says 255 counts otherwise.
+fn in_steps(colour: &Val, at: Span) -> Result<()> {
+    const FULL: f32 = 20.0;
+    let counted = matches!(colour, Val::Color(parts) if parts.iter().any(|p| matches!(p, S::K(v) if *v > FULL)));
+    if counted { err(at, "rgb takes from 0 to 1 of each colour, not up to 255") } else { Ok(()) }
+}
+
 /// Expressions side by side, as if they had been written `(a, b)`.
 fn both(all: &Expr, one: &Expr) -> Expr {
     let each = |e: &Expr| if let Expr::Tuple(v) = e { v.clone() } else { vec![e.clone()] };
@@ -752,7 +776,7 @@ fn give(g: &mut Got, (name, kind): &(String, Want), v: Val, o: Origin) -> Result
         _ => v,
     };
     if !kind.suits(&v) {
-        return err(o.at, format!("{name} takes {}, not {}", kind.what(), v.what()));
+        return err(o.at, format!("{name} takes {}", kind.refuses(&v)));
     }
     g.put(name, v, o);
     Ok(())

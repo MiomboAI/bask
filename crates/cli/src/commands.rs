@@ -3,7 +3,7 @@
 //! answered from it.
 
 use crate::answer::{Answer, End, Wrong};
-use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, PLANE, SECOND, SECONDS, SIDE, SIZE, WHOLE};
+use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, PICTURE, PLANE, SECOND, SECONDS, SIDE, SIZE, SOUND, WHOLE};
 use crate::{bench, card, check, example, film, help, light, mcp, save, sheet, sound, words};
 use em_lang::hint;
 
@@ -109,7 +109,7 @@ pub const COMMANDS: &[Command] = &[
             Opt::switch("raw", "with its noise"),
             Opt::switch("quick", "a sketch; --spp .25 for haze, flames, much glass or grass"),
             Opt::new("exact", WHOLE, "a reference: no filter, no shortcuts, other noise for every N"),
-            Opt::new("o", FILE, "where to write it").or("look.png"),
+            Opt::new("o", PICTURE, "where to write it").or("look.png"),
             THREADS,
             JSON,
             Opt::switch("plain", "shapes without light, at once; so are these:"),
@@ -127,7 +127,7 @@ pub const COMMANDS: &[Command] = &[
         name: "hear",
         takes: Takes::One("FILE"),
         does: "the sound (WAV), and in words what is heard when",
-        options: &[Opt::new("o", FILE, "where to write it").or("out.wav"), THREADS],
+        options: &[Opt::new("o", SOUND, "where to write it").or("out.wav"), THREADS],
         example: "em hear film.em -o film.wav",
         run: sound::hear,
     },
@@ -169,7 +169,7 @@ pub const COMMANDS: &[Command] = &[
         takes: Takes::One("PLACE"),
         does: "how much light falls on a thing in a place or a film, and from where",
         options: &[
-            Opt::new("o", FILE, "also a picture of the view all around"),
+            Opt::new("o", PICTURE, "also a picture of the view all around"),
             Opt::new("spp", WHOLE, "paths of light per pixel").or("16"),
             THREADS,
         ],

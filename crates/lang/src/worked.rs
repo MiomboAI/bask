@@ -106,7 +106,7 @@ impl Builder<'_> {
                 m.bend(how, high, &xf, leeway / xf.mean_scale().max(1e-6));
                 Ok((m, leeway > 0.0))
             };
-            p.shape = self.shape(key, &[], bent).map_err(|msg| Error { span: at, msg })?;
+            p.shape = self.shape(key, &[], bent).map_err(|msg| Error::new(at, msg))?;
         }
         own.parts.iter_mut().flat_map(|p| &mut p.1).for_each(|q| *q = how.moved(*q, high));
         Ok(())
@@ -158,7 +158,7 @@ impl Builder<'_> {
                 h.transform(&xf.inverse());
                 Ok((h, false))
             };
-            p.shape = self.shape(key, &[], left).map_err(|msg: String| Error { span: at, msg })?;
+            p.shape = self.shape(key, &[], left).map_err(|msg: String| Error::new(at, msg))?;
         }
         own.pieces.retain(|p| !p.shape.mesh.tri.is_empty());
         Ok(())
@@ -175,7 +175,7 @@ impl Builder<'_> {
                 m.transform(&(xf.inverse() * turned * xf));
                 Ok((m, false))
             };
-            p.shape = self.shape(key, &[], other).map_err(|msg| Error { span: at, msg })?;
+            p.shape = self.shape(key, &[], other).map_err(|msg| Error::new(at, msg))?;
         }
         own.parts.iter_mut().flat_map(|p| &mut p.1).for_each(|q| *q = over(*q));
         Ok(())

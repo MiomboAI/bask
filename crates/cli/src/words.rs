@@ -6,7 +6,7 @@ use crate::args::Args;
 use crate::card;
 use crate::json::{lengths, object, Json};
 use crate::phrase::{few, size};
-use em_lang::{nearest, Entry, Film, Kind, Takes};
+use em_lang::{instead, nearest, Entry, Film, Kind, Takes};
 
 pub fn words(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let film = Film::compile("").map_err(|e| Wrong::film("std", e))?;
@@ -19,7 +19,7 @@ pub fn words(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     let mut end = End::Good;
     for word in args.words.iter().map(|w| w.to_lowercase()) {
         for meaning in meanings(&film, &word) {
-            if let Meaning::None(_) = meaning {
+            if let Meaning::None(_) | Meaning::Instead(_) = meaning {
                 end = End::Unknown;
             }
             meaning.lines(&word).iter().for_each(|l| answer.line(l));
@@ -37,6 +37,8 @@ enum Meaning {
     Card(&'static str, String),
     /// How it is written, and as what that is understood.
     Understood(String, String),
+    /// It is no word, and what to say in its place.
+    Instead(String),
     /// It is no word. These are near.
     None(Vec<String>),
 }
@@ -53,6 +55,9 @@ fn meanings(film: &Film, word: &str) -> Vec<Meaning> {
     if !all.is_empty() {
         return all;
     }
+    if let Some(other) = instead(word) {
+        return vec![Meaning::Instead(format!("no such word{other}"))];
+    }
     let mut near = film.like(word);
     if let Some(w) = nearest(word, card::words()).filter(|w| !near.contains(w)) {
         near.insert(0, w);
@@ -66,6 +71,7 @@ impl Meaning {
             Meaning::Known(e) => entry(word, e),
             Meaning::Card(page, text) => vec![format!("{word}, from {}: {text}", called(page))],
             Meaning::Understood(said, meant) => vec![format!("{word}: `{said}` is understood as `{meant}`")],
+            Meaning::Instead(text) => vec![format!("{word}: {text}")],
             Meaning::None(near) if near.is_empty() => vec![format!("{word}: no such word; em words lists all there are")],
             Meaning::None(near) => vec![format!("{word}: no such word; near it: {}", near.join(", "))],
         }
@@ -82,6 +88,7 @@ impl Meaning {
             Meaning::Card(page, text) => object([word, ("from", called(page).into()), ("text", text.clone().into())]),
             Meaning::Understood(said, meant) => object([word, ("text", said.clone().into()), ("means", meant.clone().into())]),
             // None at all is an answer too.
+            Meaning::Instead(text) => Json::from([word, ("near", Json::List(vec![])), ("text", text.clone().into())]),
             Meaning::None(near) => Json::from([word, ("near", near.iter().cloned().collect())]),
         }
     }

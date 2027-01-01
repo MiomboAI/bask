@@ -16,6 +16,16 @@ pub const SOUND: &[&str] = &["sound", "music"];
 /// Words both statements understand.
 const COMMON: &[&str] = &["every", "from", "until", "soft", "loud", "near", "far", "left", "right", "muffled", "outside"];
 
+/// What `sound` can be the sound of.
+pub(crate) fn voices() -> impl Iterator<Item = &'static str> {
+    VOICES.iter().map(|v| v.0)
+}
+
+/// Who plays, and how.
+pub(crate) fn music() -> impl Iterator<Item = &'static str> {
+    PLAYERS.iter().map(|p| p.0).chain(MOODS.iter().map(|m| m.0)).chain(["tempo"])
+}
+
 /// `sound none`: only what the film asks for is heard, not what follows from
 /// the things that happen in it.
 pub fn silences(c: &Cmd) -> bool {
@@ -132,10 +142,10 @@ impl Builder<'_> {
                 "muffled" | "outside" => cue.muffled = true,
                 _ => {
                     let own: Vec<&str> = match &voice {
-                        Some(Voice::Music(_)) => PLAYERS.iter().map(|p| p.0).chain(MOODS.iter().map(|m| m.0)).chain(["tempo"]).collect(),
+                        Some(Voice::Music(_)) => music().collect(),
                         Some(Voice::Steps(_) | Voice::Clink(_)) => STUFF.iter().map(|s| s.0).collect(),
                         Some(_) => vec![],
-                        None => VOICES.iter().map(|v| v.0).collect(),
+                        None => voices().collect(),
                     };
                     return err(a.span, unknown(&c.head, w, own, COMMON.iter().copied()));
                 }

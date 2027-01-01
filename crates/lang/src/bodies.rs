@@ -81,12 +81,12 @@ impl Builder<'_> {
         let mut others = Group::default();
         things.iter().zip(0..).skip(1).for_each(|(t, i)| others.append(&t.1, i));
         let reach = others.bounds();
-        light(head, first.pieces.iter().filter(|p| !cut || near(p, &reach)).chain(&others.pieces)).map_err(|msg| Error { span: at, msg })?;
+        light(head, first.pieces.iter().filter(|p| !cut || near(p, &reach)).chain(&others.pieces)).map_err(|msg| Error::new(at, msg))?;
         let made = if cut { self.less(first, &others, plain) } else { self.whole(first, &others).map(|all| (all, true)) };
         let (all, reached) = made.map_err(|msg| {
             // Most often one of the things has a gap.
             let gaping = things.iter().find(|t| t.1.pieces.iter().any(|p| !p.shape.is_closed()));
-            Error { span: gaping.map_or(at, |t| t.0), msg }
+            Error::new(gaping.map_or(at, |t| t.0), msg)
         })?;
         match () {
             _ if asked && !reached => err(at, "nothing is cut: what is to be taken out comes near what stands first, but not into it"),
