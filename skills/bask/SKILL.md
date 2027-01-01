@@ -1,12 +1,12 @@
 ---
-name: emulsion
+name: bask
 description: Make realistic pictures and short films with sound from a small text file, on the processor alone. Knows rooms, tables, food, drinks, glass, cloth, water, plants, weather, landscapes, physics and cameras. Use it when somebody wants a realistic render, a product shot, a scene or a short film made by code, without Blender and without an AI image or video model.
 ---
 
 `em` renders films written in a small language of its own. There are no people, no animals but fireflies, and a car and a ship only to be seen from afar: if the film needs more, say so instead of building it from shapes. If `em` is missing:
 
-- Linux, macOS: `curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh`
-- Windows: `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`
+- Linux, macOS: `curl -fsSL https://raw.githubusercontent.com/MiomboAI/bask/main/install.sh | sh`
+- Windows: `irm https://raw.githubusercontent.com/MiomboAI/bask/main/install.ps1 | iex`
 
 Where there is no ready-built program, the same line builds it with Rust in a few minutes. If `em` is not found then, it is `~/.local/bin/em`. Films need ffmpeg; pictures do not.
 

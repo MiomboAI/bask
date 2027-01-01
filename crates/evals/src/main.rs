@@ -1,4 +1,4 @@
-//! `evals`: how good Emulsion is, in numbers that anybody can work out again.
+//! `evals`: how good Bask is, in numbers that anybody can work out again.
 //! What is measured, why, and how to run it stands in `evals/README.md`.
 
 /// Print a line; whoever reads us may stop early, as `head` does.

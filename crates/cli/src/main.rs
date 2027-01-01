@@ -1,4 +1,4 @@
-//! `em`: render, inspect and measure films written in Emulsion.
+//! `em`: render, inspect and measure films written in Bask.
 
 mod answer;
 mod args;

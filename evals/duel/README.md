@@ -2,7 +2,7 @@
 
 [Sculta](https://github.com/wrong-nebula/sculta) makes exact solid models from
 short texts that agents write, and [Jolteon](https://github.com/wrong-nebula/jolteon),
-by the same maker, lights and renders them. Emulsion makes films. They are
+by the same maker, lights and renders them. Bask makes films. They are
 different tools, but they meet in two places: a picture made from a short text,
 and a check that tells an agent what is wrong with its scene. There the two
 sides can be measured, and [the board](BOARD.md) says what came out, what we
@@ -40,7 +40,7 @@ A picture without the light of the scene stands only beside another without it:
 ours is `em look --plain`, theirs what Sculta itself draws, with `sculta render
 --scene` and the camera of the plan.
 
-No graphics card takes part, because Emulsion cannot use one. Jolteon can, and is
+No graphics card takes part, because Bask cannot use one. Jolteon can, and is
 faster with it than the board says.
 
 ## What a picture costs
@@ -111,7 +111,7 @@ instructions to agents say today.
 
 - **Only they do:** reading models and Blender files; joining bodies so that no
   wall is left inside; drawings with sizes; textures from pictures; graphics cards;
-  the web; servers for agents (MCP). Emulsion has none of these.
+  the web; servers for agents (MCP). Bask has none of these.
 - **Both do, and no row says who is better:** writing models. Both write
   the same 17 formats. Sculta itself can open 16 of our files and reads 15 with the
   right volume, all but `.vox`.

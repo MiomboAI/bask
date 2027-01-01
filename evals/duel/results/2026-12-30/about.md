@@ -1,13 +1,13 @@
 # The board
 
-Measured on 30 December 2026: Emulsion v0.1.2 beside Sculta v0.6.0 and Jolteon
+Measured on 30 December 2026: Bask v0.1.2 beside Sculta v0.6.0 and Jolteon
 v0.1.0, the newest there were ([pins](/evals/duel/pins)). Four threads of an AMD
 EPYC of the Milan generation, which had other work to do as well; mistakes planted
 with the seed 2026. The [README](/evals/duel/README.md) says how it is done, and
 what lost, even and won mean.
 
 This is the second full run. [The first](/evals/duel/results/2026-12-28/BOARD.md),
-two days earlier with older versions of Emulsion and of Sculta, gives every row
+two days earlier with older versions of Bask and of Sculta, gives every row
 the same verdict but one: what a clean picture costs was unsteady then, so that we
 do not call it won before a third run agrees.
 

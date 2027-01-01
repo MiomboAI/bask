@@ -30,7 +30,7 @@ fn what_an_agent_reads_is_short() {
     let tools: String = include_str!("../src/mcp/tools.json").lines().map(str::trim).collect();
     let tools = tools.replace("\": ", "\":").replace(", \"", ",\"");
     let texts = [
-        ("the skill".to_string(), 1200, include_str!("../../../skills/emulsion/SKILL.md").to_string()),
+        ("the skill".to_string(), 1200, include_str!("../../../skills/bask/SKILL.md").to_string()),
         ("llms.txt".into(), 450, include_str!("../../../llms.txt").into()),
         ("em card".into(), 1400, first),
         ("em words".into(), 1100, page(&["words"])),

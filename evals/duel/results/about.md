@@ -1,6 +1,6 @@
 # The board
 
-Measured on 31 December 2026: Emulsion at commit `d68855d`, which is not a released
+Measured on 31 December 2026: Bask at commit `d68855d`, which is not a released
 version, beside Sculta v0.6.0 and Jolteon v0.1.0, the newest there were
 ([pins](/evals/duel/pins)). Four threads of an AMD EPYC of the Milan generation,
 which had other work to do as well; mistakes planted with the seed 2026. The
@@ -9,7 +9,7 @@ mean.
 
 This is the third full run. [The first](/evals/duel/results/2026-12-28/BOARD.md)
 and [the second](/evals/duel/results/2026-12-30/BOARD.md) were made with older
-versions of Emulsion. New since the second: both sides may bring their quickest
+versions of Bask. New since the second: both sides may bring their quickest
 pictures, ours a sketch (`em look --quick`) and the plain shapes (`em look
 --plain`), theirs Jolteon at half the size inside and Sculta's own drawing. A
 picture without the light of the scene stands only beside another without it.

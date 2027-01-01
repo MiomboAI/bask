@@ -1,4 +1,4 @@
-# Emulsion: how it is put together
+# Bask: how it is put together
 
 A film is a text file. `em` compiles it to one `Scene` per frame, path-traces
 the scene on the CPU, filters the noise, develops the picture and pipes it to

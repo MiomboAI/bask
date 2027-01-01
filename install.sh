@@ -1,14 +1,14 @@
 #!/bin/sh
-# Puts em, all that Emulsion is, into ~/.local/bin (Linux and macOS):
+# Puts em, all that Bask is, into ~/.local/bin (Linux and macOS):
 #
-#   curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/MiomboAI/bask/main/install.sh | sh
 #
 # One file, nothing else is changed. EM_DIR=... puts it into another folder,
 # EM_VERSION=v0.1.0 takes that release and not the newest. Where there is no
 # ready-built one it is built from source, if Rust is there.
 set -eu
 
-repo=https://github.com/derekblair/emulsion
+repo=https://github.com/MiomboAI/bask
 dir=${EM_DIR:-$HOME/.local/bin}
 stop() { echo "$*" >&2; exit 1; }
 

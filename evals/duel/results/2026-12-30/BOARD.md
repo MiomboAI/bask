@@ -1,13 +1,13 @@
 # The board
 
-Measured on 30 December 2026: Emulsion v0.1.2 beside Sculta v0.6.0 and Jolteon
+Measured on 30 December 2026: Bask v0.1.2 beside Sculta v0.6.0 and Jolteon
 v0.1.0, the newest there were ([pins](/evals/duel/pins)). Four threads of an AMD
 EPYC of the Milan generation, which had other work to do as well; mistakes planted
 with the seed 2026. The [README](/evals/duel/README.md) says how it is done, and
 what lost, even and won mean.
 
 This is the second full run. [The first](/evals/duel/results/2026-12-28/BOARD.md),
-two days earlier with older versions of Emulsion and of Sculta, gives every row
+two days earlier with older versions of Bask and of Sculta, gives every row
 the same verdict but one: what a clean picture costs was unsteady then, so that we
 do not call it won before a third run agrees.
 
@@ -19,7 +19,7 @@ With them the first rows are lost by far more. They will be in the next run.
 
 Where there are 4 numbers they belong to the scenes studio3, hall, yard, bench.
 
-| | What | Emulsion | Sculta, Jolteon | Ours by theirs |
+| | What | Bask | Sculta, Jolteon | Ours by theirs |
 |---|---|---|---|---|
 | **lost** | Any first picture, processor seconds | 0.84, 0.92, 0.76, 0.58 | 0.19, 0.15, 0.15, 0.18 | 4.6 |
 | **lost** | Memory for the first picture that shows it, MB | 119, 107, 112, 98 | 24, 96, 23, 23 | 3.3 |

@@ -62,7 +62,7 @@ fn table(runs: &Runs, asked: &[Asked]) -> String {
     rows.extend(counts(asked));
     rows.sort_by(|a, b| (a.verdict as u8).cmp(&(b.verdict as u8)).then(b.times.unwrap_or(1.0).total_cmp(&a.times.unwrap_or(1.0))));
     let mut out = if plans.len() < 2 { String::new() } else { format!("Where there are {} numbers they belong to the scenes {}.\n\n", plans.len(), plans.join(", ")) };
-    out += "| | What | Emulsion | Sculta, Jolteon | Ours by theirs |\n|---|---|---|---|---|\n";
+    out += "| | What | Bask | Sculta, Jolteon | Ours by theirs |\n|---|---|---|---|---|\n";
     for r in rows {
         let word = match r.verdict {
             Verdict::Lost => "**lost**",

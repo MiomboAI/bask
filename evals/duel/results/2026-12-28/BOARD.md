@@ -1,6 +1,6 @@
 # The first run
 
-Measured on 28 December 2026: Emulsion at commit `beae4b9`, with the option
+Measured on 28 December 2026: Bask at commit `beae4b9`, with the option
 `em look --exact` that this needs, beside Sculta v0.5.1 and Jolteon v0.1.0, the
 newest there were. Four threads of an AMD EPYC of the
 Milan generation, which had other work to do as well; mistakes planted with the
@@ -11,7 +11,7 @@ This was the first full run. [The board](/evals/duel/BOARD.md) shows the newest 
 
 Where there are 4 numbers they belong to the scenes studio3, yard, bench, hall.
 
-| | What | Emulsion | Sculta, Jolteon | Ours by theirs |
+| | What | Bask | Sculta, Jolteon | Ours by theirs |
 |---|---|---|---|---|
 | **lost** | Any first picture, processor seconds | 0.83, 0.66, 0.54, 0.82 | 0.17, 0.14, 0.17, 0.14 | 4.5 |
 | **lost** | Memory for the first picture that shows it, MB | 120, 112, 99, 107 | 24, 23, 23, 95 | 3.3 |

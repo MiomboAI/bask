@@ -1,4 +1,4 @@
-//! Emulsion beside Sculta and Jolteon: the same scenes for both, written from
+//! Bask beside Sculta and Jolteon: the same scenes for both, written from
 //! one plan, and what each takes for the same picture. The rules stand in
 //! `evals/duel/README.md`.
 

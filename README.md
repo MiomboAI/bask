@@ -1,15 +1,17 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo.svg" alt="Emulsion" height="60">
+    <img src="docs/logo.svg" alt="Bask" height="60">
   </picture>
 </h1>
 
-**Emulsion is a small language for short films, and the program that renders them.
+**Bask is a small language for short films, and the program that renders them.
 From a few lines of text it computes every picture and every sound, in pure Rust on
 the processor. No AI video model, no GPU, no Blender: the only dependency is ffmpeg.**
 
-[![Tests](https://raw.githubusercontent.com/derekblair/emulsion/badges/tests.svg)](tools/test)
+Until January 2027 the project was called Emulsion.
+
+[![Tests](https://raw.githubusercontent.com/MiomboAI/bask/badges/tests.svg)](tools/test)
 [![MIT licence](docs/badges/licence.svg)](LICENSE)
 [![Rust, no other crates](docs/badges/crates.svg)](Cargo.lock)
 [![Needs only ffmpeg](docs/badges/ffmpeg.svg)](crates/cli/src/encode.rs)
@@ -38,7 +40,7 @@ are computed like the picture: [no recording is in it](#the-sound-is-rust-too).
 To see it work, paste this on Linux or a Mac:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/MiomboAI/bask/main/install.sh | sh
 ~/.local/bin/em example lastlight > lastlight.em
 ~/.local/bin/em look lastlight.em --shot 3 --size 640 --spp 2 -o wood.png
 ```
@@ -46,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh
 That is the wood above, quick and small: about 45 processor seconds and 2 GB of memory. The
 whole film is `em render lastlight.em --size 640 -o lastlight.mp4`. It needs ffmpeg, 5 GB of
 memory and, on 8 cores, about a quarter of an hour, or 9 to 11 GB and about an hour
-[in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4)
+[in full HD](https://github.com/MiomboAI/bask/releases/download/films/last-light-1080p.mp4)
 (130 MB). [Windows, and more to try](#try-it).
 
 The pictures are made to pass for photographs, and [are not there yet](#where-it-stands): on
@@ -59,15 +61,15 @@ No agent? [Install it and try it by hand](#try-it). Otherwise paste this to your
 agent, with your film in the last line:
 
 ```text
-Make a short, realistic film with Emulsion. A film is a small text file in its own
+Make a short, realistic film with Bask. A film is a small text file in its own
 language. The renderer is written in Rust, but you never need to touch the Rust code.
 It has no people, no animals but fireflies, and a car and a ship only to be seen from
 afar: if the film needs more, tell me instead of building it from shapes.
 
 1. Get it, a single program called em. Films need ffmpeg as well.
-   Linux, macOS: curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
+   Linux, macOS: curl -fsSL https://raw.githubusercontent.com/MiomboAI/bask/main/install.sh | sh
    If em is not found afterwards, call it as ~/.local/bin/em
-   Windows: irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex
+   Windows: irm https://raw.githubusercontent.com/MiomboAI/bask/main/install.ps1 | iex
 2. Learn the language, one page: em card
    Every thing, material, place and light it knows: em words
    What some of them are and take: em words mug oak kitchen
@@ -96,7 +98,7 @@ The film: (say here what you want to see)
 ```
 
 For agents that work with skills the same is in
-[`skills/emulsion`](skills/emulsion/SKILL.md), with six short films to start from.
+[`skills/bask`](skills/bask/SKILL.md), with six short films to start from.
 
 Nine of the short films in [`scenes`](scenes), one still each, and how long the
 whole text of the film is. The stills are cleaner than the films: each got 57 times as
@@ -115,11 +117,11 @@ many light paths as a frame of a film gets at the least.
 One line puts `em`, a single program, into `~/.local/bin`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/MiomboAI/bask/main/install.sh | sh
 ```
 
-On Windows it is `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`
-in PowerShell, which puts `em` into `%LOCALAPPDATA%\Programs\emulsion` and that folder on
+On Windows it is `irm https://raw.githubusercontent.com/MiomboAI/bask/main/install.ps1 | iex`
+in PowerShell, which puts `em` into `%LOCALAPPDATA%\Programs\bask` and that folder on
 your PATH.
 
 Both fetch a ready-built program: there is one for Linux on x86-64 and on ARM, for Macs

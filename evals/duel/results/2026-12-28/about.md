@@ -1,6 +1,6 @@
 # The first run
 
-Measured on 28 December 2026: Emulsion at commit `beae4b9`, with the option
+Measured on 28 December 2026: Bask at commit `beae4b9`, with the option
 `em look --exact` that this needs, beside Sculta v0.5.1 and Jolteon v0.1.0, the
 newest there were. Four threads of an AMD EPYC of the
 Milan generation, which had other work to do as well; mistakes planted with the

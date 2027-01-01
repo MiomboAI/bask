@@ -69,7 +69,7 @@ impl Server {
 
     fn result(&mut self, method: &str, params: &Json, line: &Line) -> Result<Json, Fault> {
         let can = || Json::from([("tools", Json::Object(vec![]))]);
-        let me = || Json::from([("name", "emulsion".into()), ("version", env!("CARGO_PKG_VERSION").into())]);
+        let me = || Json::from([("name", "bask".into()), ("version", env!("CARGO_PKG_VERSION").into())]);
         if method == "initialize" {
             self.old = true;
             let asked = params.get("protocolVersion").and_then(Json::text);

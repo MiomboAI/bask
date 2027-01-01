@@ -1,4 +1,4 @@
-# Emulsion on one page
+# Bask on one page
 
 One statement per line, blocks by indentation, `//` comments, no spaces inside
 an argument (`at 3,h*2`). What is not said gets a photographic default:

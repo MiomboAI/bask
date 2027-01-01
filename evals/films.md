@@ -1,12 +1,12 @@
 # One tool, many models
 
-Can a cheap language model make a good film with Emulsion? Eleven models get the same three briefs, the
+Can a cheap language model make a good film with Bask? Eleven models get the same three briefs, the
 same box and the same limits, and every film is shown, the failed ones too. These rules were written on
 31 December 2026, before the first film of this round.
 
 There was a round before it, with one free brief and a program that was not released: eleven films. Nine of
 them took 5 cents to 1.75 dollars of tokens each at list prices, two ran on subscriptions that name no price. It taught us
-what in Emulsion trips a model. Those films are rehearsals and do not count here.
+what in Bask trips a model. Those films are rehearsals and do not count here.
 
 ## The models
 

@@ -10,7 +10,7 @@ use std::path::Path;
 const DOCUMENTS: [(&str, &str); 4] = [
     ("README.md", include_str!("../../../README.md")),
     ("docs/LANGUAGE.md", include_str!("../../../docs/LANGUAGE.md")),
-    ("skills/emulsion/SKILL.md", include_str!("../../../skills/emulsion/SKILL.md")),
+    ("skills/bask/SKILL.md", include_str!("../../../skills/bask/SKILL.md")),
     ("llms.txt", include_str!("../../../llms.txt")),
 ];
 

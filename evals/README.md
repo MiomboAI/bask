@@ -1,6 +1,6 @@
 # Evals
 
-How good is Emulsion, and does it get better? Six evals answer that in numbers
+How good is Bask, and does it get better? Six evals answer that in numbers
 that anybody can work out again. What they said so far is in
 [`results.jsonl`](results.jsonl).
 
@@ -251,10 +251,10 @@ There are eight [briefs](briefs), from easy to hard: a still life, something tha
 falls, something that is poured, a landscape, a night, a small story in four
 shots, a move of the camera, and lettering.
 
-1. Take an agent that has never worked with Emulsion: a fresh session without
+1. Take an agent that has never worked with Bask: a fresh session without
    memory, on a machine without a copy of this repository.
 2. Give it the text at the top of the project's [README](../README.md), from "Make
-   a short, realistic film with Emulsion" on, with the brief in place of "say
+   a short, realistic film with Bask" on, with the brief in place of "say
    here what you want to see". Nothing else, and no help on the way.
 3. When it says that it is done, note:
    - **minutes** from the first word to the finished film, building included,

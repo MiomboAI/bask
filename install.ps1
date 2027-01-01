@@ -1,7 +1,7 @@
-# Puts em.exe, all that Emulsion is, into %LOCALAPPDATA%\Programs\emulsion and
+# Puts em.exe, all that Bask is, into %LOCALAPPDATA%\Programs\bask and
 # that folder on your PATH (Windows):
 #
-#   irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/MiomboAI/bask/main/install.ps1 | iex
 #
 # $env:EM_DIR puts it into another folder, $env:EM_VERSION = 'v0.1.0' takes that
 # release and not the newest. Where there is no ready-built one it is built from
@@ -9,8 +9,8 @@
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
-    $repo = 'https://github.com/derekblair/emulsion'
-    $dir = if ($env:EM_DIR) { $env:EM_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\emulsion' }
+    $repo = 'https://github.com/MiomboAI/bask'
+    $dir = if ($env:EM_DIR) { $env:EM_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\bask' }
     $from = if ($env:EM_VERSION) { "$repo/releases/download/$env:EM_VERSION" } else { "$repo/releases/latest/download" }
     # Windows on arm64 runs programs for x86-64 as well.
     $file = 'em-windows-x86_64.exe'
