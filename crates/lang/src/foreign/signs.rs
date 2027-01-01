@@ -314,8 +314,8 @@ fn told(inner: &[Piece], known: &Known, head: &str) -> Line {
     let each: Vec<Line> = each.iter().map(|e| opened(e, known, head)).filter(|e| !e.is_empty()).collect();
     let mut out = vec![];
     for (k, mut e) in each.into_iter().enumerate() {
-        // `at 1,2, red`
-        let goes_on = k > 0 && e.len() == 1 && e[0].number().is_some() && out.last().is_some_and(|l: &Piece| l.number().is_some());
+        // `at 1,2, red`, but `[55% at 25,0,7 turn 35`
+        let goes_on = k > 0 && e[0].number().is_some() && out.last().is_some_and(|l: &Piece| l.number().is_some());
         e[0].spaced = !goes_on;
         if goes_on {
             out.push(Piece { text: ",".into(), spaced: false });

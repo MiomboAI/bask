@@ -68,6 +68,8 @@ fn what_other_languages_write_is_written_as_here() {
         ("mug position=(5,0,3) scale=2", "mug at 5,0,3 scale 2"),
         ("mug position=\"5 0 3\" rotation=180", "mug at 5,0,3 turn 180"),
         ("color(\"red\") sphere(5);", "ball 5 color red"),
+        ("mug with coffee[55% at 25,0,7 turn 35", "mug with coffee 55% at 25,0,7 turn 35"),
+        ("mug at [1,2]  # up to here", "mug at 1,2  // up to here"),
         ("play(\"rain\")", "sound rain"),
         ("mug x: 5, z: 3", "mug at 5,3"),
         ("mug at 5,3, turn 45", "mug at 5,3 turn 45"),
@@ -196,6 +198,7 @@ fn what_cannot_be_known_is_not_offered() {
         ("ball 3 color gold", "it may be read as: ball 3 color #ffd700, or: ball 3 gold"),
         ("translate([0,0,1]) cylinder(h=20, r1=5, r2=3)", "it may be read as: cyl h 20 radius 5 top 3 at 0,0,1, or: cyl h 20 radius 5 top 3 at 0,1,0"),
         ("sphere(r=1, pos=[0,3,-3])", "it may be read as: ball r 1 at 0,2,-3, or: ball r 1 at 0,3,-3"),
+        ("shot 1s on plate # up 8", "it may be read as: shot 1s on plate  // up 8, or: shot 1s on plate up 8"),
         ("coffee mug", "it may be read as: mug, or: mug with coffee"),
         ("mug turn sin(t*40", "it may be read as: mug turn sin(t)*40, or: mug turn sin(t*40)"),
     ] {

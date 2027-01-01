@@ -41,6 +41,19 @@ const STEPS: &[Step] = &[edges, owned, closed, units, brackets, letters, spellin
 
 /// The lines of ours that this one may be, none of them if it is one of ours itself.
 pub(crate) fn readings(text: &str, known: &Known) -> Vec<String> {
+    let mut all = ways(text, known);
+    // `cup # up 8`: a remark for some, and for others a sign that has slipped in.
+    let whole = text.split_once(" # ").filter(|(before, _)| !before.trim().is_empty() && pieces(before).0 == pieces(text).0).map(|(before, rest)| format!("{before} {rest}"));
+    if let Some(whole) = whole {
+        all.extend(ways(&whole, known));
+        all.push(whole);
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
+fn ways(text: &str, known: &Known) -> Vec<String> {
     let (said, remark) = pieces(text);
     let said = listed(colours(said));
     let indent = &text[..text.len() - text.trim_start().len()];
@@ -65,10 +78,7 @@ pub(crate) fn readings(text: &str, known: &Known) -> Vec<String> {
     let written = |w: Line| [line(&w), remark.clone()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("  ");
     // With nothing but wider gaps it is the same line.
     let same = |w: &String| w.split_whitespace().eq(text.split_whitespace());
-    let mut all: Vec<String> = ways.into_iter().map(written).filter(|w| !same(w)).map(|w| format!("{indent}{w}")).collect();
-    all.sort();
-    all.dedup();
-    all
+    ways.into_iter().map(written).filter(|w| !same(w)).map(|w| format!("{indent}{w}")).collect()
 }
 
 /// The name that a line gives, with its sign, and what it is given to: `let hero = mug`.
