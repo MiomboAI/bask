@@ -1,9 +1,9 @@
 //! A thing as it is to be made: all pieces of it where they belong, seen from the point that
 //! it is modelled around.
 
-use super::Craft;
+use super::{Craft, Limits};
 use crate::body::Body;
-use crate::wide::{normal, unit, wide, W3};
+use crate::wide::{dot, normal, unit, wide, W3};
 use em_base::{Xf, V3};
 use em_geo::{Mesh, Shape};
 use std::array::from_fn;
@@ -47,6 +47,8 @@ pub struct Form {
     pub solids: usize,
     /// Of every triangle.
     pub craft: Vec<Option<Craft>>,
+    /// Each of those once.
+    pub crafts: Vec<Craft>,
     pub looks: Vec<W3>,
     pub up: W3,
     pub lo: W3,
@@ -85,8 +87,11 @@ impl Form {
         let looks = body.tri.iter().map(|t| unit(normal(t.map(|i| wide(body.p[i as usize]))))).collect();
         let reach = body.bounds(&Xf::ID);
         let (solid, solids) = body.solids();
+        let mut crafts: Vec<Craft> = pieces.iter().flat_map(|p| p.body.runs.iter().zip(&p.crafts)).filter(|((_, run), _)| !run.is_empty()).filter_map(|r| *r.1).collect();
+        crafts.sort_unstable();
+        crafts.dedup();
         let touch = NEAR + ROUNDED * reach.size().max_comp() as f64;
-        Form { grain: grain(wide(reach.size())), only: None, solid, solids, craft, looks, up: unit(wide(back.vector(V3::Y))), lo: wide(reach.lo), hi: wide(reach.hi), touch, body }
+        Form { grain: grain(wide(reach.size())), only: None, solid, solids, craft, crafts, looks, up: unit(wide(back.vector(V3::Y))), lo: wide(reach.lo), hi: wide(reach.hi), touch, body }
     }
 
     /// The box around those of its solids that count.
@@ -118,6 +123,12 @@ impl Form {
         Shape::new(Mesh { p: self.body.p.clone(), n: self.body.n.clone(), tri: self.body.tri.clone(), ..Mesh::default() })
     }
 
+    /// How far the surface looks another way at a corner of a triangle than that does itself, as
+    /// a cosine: one that stands for something round does.
+    pub fn turns(&self, t: u32) -> f64 {
+        self.body.tri[t as usize].iter().map(|i| dot(wide(self.body.n[*i as usize]), self.looks[t as usize])).fold(1.0, f64::min)
+    }
+
     /// How wide something round is of which a triangle is a part, at most, if one looks at it from
     /// within, as at the wall of a hole: the surface looks more and more towards the other side.
     pub fn hollow(&self, t: u32) -> Option<f64> {
@@ -126,6 +137,11 @@ impl Form {
             let [way, turn] = [self.body.p[b] - self.body.p[a], self.body.n[b] - self.body.n[a]];
             (turn.dot(way) < -TURN * way.len()).then(|| 2.0 * (way.len() / turn.len()) as f64)
         }).reduce(f64::max)
+    }
+
+    /// The most that a limit of the crafts comes to by which it is made, cm.
+    pub fn most(&self, limit: impl Fn(Limits) -> f64) -> f64 {
+        self.crafts.iter().map(|c| limit(c.limits())).fold(0.0, f64::max)
     }
 
     /// The sides of the box around it.

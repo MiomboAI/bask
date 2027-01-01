@@ -2,9 +2,13 @@
 //!
 //! Lines go through it along all three axes, side by side and as far apart everywhere, and
 //! tell where there is matter and where there is none. They find what is too thin or too
-//! narrow, and that is measured then between the faces themselves.
+//! narrow, and that is measured then between the faces themselves. Only those lines are laid
+//! that may tell something: where faces are close to each other, where one hangs over nothing,
+//! and between solids that may hang together.
 
 mod apart;
+mod cells;
+mod close;
 mod corners;
 mod form;
 mod gaps;
@@ -14,16 +18,19 @@ mod near;
 mod round;
 mod spans;
 mod thick;
+mod tree;
 
 pub use form::{Form, Piece};
 
-use crate::wide::{cross, unit, W3};
+use crate::wide::{cross, dot, unit, wide, W3};
 use crate::CRACK;
 use apart::Loose;
-use em_base::par;
-use spans::{axes, Span, Spans};
+use cells::{Cells, Marks};
+use close::Close;
+use spans::{Grid, Span, Spans};
 use std::array::from_fn;
 use thick::Thin;
+use tree::Tree;
 
 /// How something is made.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,6 +42,7 @@ pub enum Craft {
 }
 
 /// What a craft can do, cm.
+#[derive(Copy, Clone)]
 pub struct Limits {
     /// A wall is at least so thick: two lines of a nozzle, or what stands up to a cutter.
     pub wall: f64,
@@ -98,56 +106,49 @@ pub struct Found {
     pub at: W3,
 }
 
-/// The lines along each axis.
-fn lines(form: &Form) -> [Spans; 3] {
-    let ways = axes();
-    par::array(|k| Spans::of(form, ways[k]))
-}
-
 /// All that is wrong with a thing, the worst of each kind. `beside` tells whether other
 /// things hold the pieces of it together.
 pub fn faults(form: &Form, beside: impl Fn() -> bool) -> Vec<Found> {
-    let mut crafts: Vec<Craft> = form.craft.iter().flatten().copied().collect();
-    crafts.sort_unstable();
-    crafts.dedup();
-    let Some(&first) = crafts.first() else { return vec![] };
+    let Some(&first) = form.crafts.first() else { return vec![] };
     if form.body.open > 0 {
         let at = from_fn(|k| 0.5 * (form.lo[k] + form.hi[k]));
         return vec![Found { fault: Fault::Open(form.body.open), craft: first, at }];
     }
-    let all = lines(form);
+    let tree = Tree::of(form);
+    let close = Close::of(&tree);
+    let grids = Grid::all(form);
     let mut found = vec![];
     // What is left beside a hole is told as such, and not as a wall.
-    let (hole, beside_it) = holes::near_an_edge(form, &all).unzip();
-    let thin = thinnest(form, &all, |t| beside_it.as_ref().is_some_and(|b| b[t as usize]));
+    let (hole, beside_it) = holes::near_an_edge(form, &close, &grids).unzip();
+    let thin = thinnest(form, &close, &grids, |t| beside_it.as_ref().is_some_and(|b| b[t as usize]));
     // Lines may miss a wall like that, and then nothing seems to hold up what is on it.
     let missed = thin.iter().any(|t| t.thick > 0.0 && t.thick < form.grain);
     found.extend(thin.into_iter().map(|t| Found { fault: Fault::Thin { thick: t.thick, area: t.area }, craft: t.craft, at: t.at }));
     found.extend(hole.map(|h| Found { fault: Fault::Hole { wide: h.wide, wall: h.wall, least: h.least }, craft: h.craft, at: h.at }));
-    let joined = apart::joined(form, &all);
+    let joined = apart::joined(&tree, &grids, &alone(form));
     let one = |a: u32, b: u32| joined[a as usize] == joined[b as usize];
-    for &craft in &crafts {
+    for &craft in &form.crafts {
         let limits = craft.limits();
         // A printer makes all pieces in one go, and a cutter one by one.
-        let gap = gaps::narrow(form, &all, craft, limits.gap, |a, b| match craft {
+        let gap = gaps::narrow(form, &close, &grids, craft, limits.gap, |a, b| match craft {
             _ if a == b => Some(form.touch),
             _ if one(a, b) => Some(CRACK),
             Craft::Printed => Some(form.touch),
             Craft::Milled => None,
         });
         let gap = gap.map(|g| (Fault::Slot { wide: g.wide }, g.at)).or_else(|| {
-            let gap = gaps::narrow(form, &all, craft, limits.fit, |a, b| (!one(a, b)).then_some(form.touch));
+            let gap = gaps::narrow(form, &close, &grids, craft, limits.fit, |a, b| (!one(a, b)).then_some(form.touch));
             gap.map(|g| (Fault::Gap { wide: g.wide }, g.at))
         });
         found.extend(gap.map(|(fault, at)| Found { fault, craft, at }));
     }
-    let loose = loose(form, &all, &joined).filter(|_| !beside());
+    let loose = if joined.iter().all(|first| *first == joined[0]) || beside() { None } else { loose(&tree, &grids, &joined) };
     // What is put together of several stuffs does not stand on a printer as it does here.
     if loose.is_none() && !missed && form.craft.iter().all(|c| *c == Some(Craft::Printed)) {
-        found.extend(hangs(form, &all));
+        found.extend(hangs(form, &grids));
     }
     found.extend(loose.map(|l| Found { fault: Fault::Loose { pieces: l.pieces, size: l.size, off: l.off }, craft: first, at: l.at }));
-    if crafts.contains(&Craft::Milled) {
+    if form.crafts.contains(&Craft::Milled) {
         found.extend(corners::corners(form, &joined).map(|c| Found { fault: Fault::Corners { count: c.count, long: c.long }, craft: Craft::Milled, at: c.at }));
     }
     found
@@ -155,12 +156,12 @@ pub fn faults(form: &Form, beside: impl Fn() -> bool) -> Vec<Found> {
 
 /// The thinnest of each craft. Lines may miss what is thinner than they are apart, so solids
 /// that are get some of their own.
-fn thinnest(form: &Form, all: &[Spans; 3], told: impl Fn(u32) -> bool) -> Vec<Thin> {
-    let mut found = thick::thin(form, all, &told);
+fn thinnest(form: &Form, close: &Close, grids: &[Grid; 3], told: impl Fn(u32) -> bool) -> Vec<Thin> {
+    let mut found = thick::thin(form, close, grids, &told);
     let slight = form.boxes().into_iter().filter(|b| form.body.tri.len() < LARGE && middle_side(*b) < 2.0 * form.grain);
     for own in slight.take(CLOSER) {
         let near = form.clone().within(own);
-        for t in thick::thin(&near, &lines(&near), &told) {
+        for t in thick::thin(&near, &Close::of(&Tree::of(&near)), &Grid::all(&near), &told) {
             match found.iter_mut().find(|f| f.craft == t.craft) {
                 Some(f) if f.thick <= t.thick => {}
                 Some(f) => *f = t,
@@ -177,28 +178,34 @@ fn middle_side([lo, hi]: [W3; 2]) -> f64 {
     sides[1]
 }
 
+/// The numbers of all solids, if nobody knows yet of any two that they are one.
+fn alone(form: &Form) -> Vec<u32> {
+    (0..form.solids as u32).collect()
+}
+
 /// Is all of a form that anybody makes in one piece, or held as if it were?
 pub fn holds(form: &Form) -> bool {
-    let all = lines(form);
-    loose(form, &all, &apart::joined(form, &all)).is_none()
+    let (tree, grids) = (Tree::of(form), Grid::all(form));
+    loose(&tree, &grids, &apart::joined(&tree, &grids, &alone(form))).is_none()
 }
 
 /// What is loose, if it is so as well when one looks at it closely: a pin may be thinner than
 /// lines are apart.
-fn loose(form: &Form, all: &[Spans; 3], joined: &[u32]) -> Option<Loose> {
+fn loose(tree: &Tree, grids: &[Grid; 3], joined: &[u32]) -> Option<Loose> {
+    let form = tree.form;
     if joined.iter().all(|first| *first == joined[0]) {
         return None;
     }
-    let mut together = apart::together(form, all, joined);
+    let mut together = apart::together(tree, grids, joined);
     loop {
-        let loose = apart::loose(form, all, &together)?;
+        let loose = apart::loose(form, grids, &together)?;
         let own = form.around(|s| together[s as usize] == loose.own);
         if middle_side(own) > THIN * form.grain || form.body.tri.len() > LARGE {
             return Some(loose);
         }
         let near = form.clone().within(own);
-        let close = lines(&near);
-        let more = apart::together(&near, &close, &together);
+        let (tree, grids) = (Tree::of(&near), Grid::all(&near));
+        let more = apart::together(&tree, &grids, &apart::joined(&tree, &grids, &together));
         if more == together {
             return Some(loose);
         }
@@ -207,27 +214,42 @@ fn loose(form: &Form, all: &[Spans; 3], joined: &[u32]) -> Option<Loose> {
 }
 
 /// What hangs over nothing as it stands, and how it would have to stand.
-fn hangs(form: &Form, all: &[Spans; 3]) -> Option<Found> {
+fn hangs(form: &Form, grids: &[Grid; 3]) -> Option<Found> {
     let printed = |t: u32| form.craft[t as usize] == Some(Craft::Printed);
     let axis = (0..3).find(|a| form.up[*a].abs() > 0.9999);
     let hang = match axis {
-        Some(a) => hang::hang(form, &all[a], form.up[a] < 0.0, printed),
+        Some(a) => hang::hang(form, &grids[a], form.up[a] < 0.0, printed),
         None => {
             // It leans, so other lines go up through it.
             let x = unit(cross(form.up, [form.up[1], form.up[2], form.up[0]]));
-            hang::hang(form, &Spans::of(form, [x, cross(form.up, x), form.up]), false, printed)
+            hang::hang(form, &Grid::of(form, [x, cross(form.up, x), form.up], form.grain), false, printed)
         }
     }?;
     let others = (0..6).map(|k| (k / 2, k % 2 == 1)).filter(|(a, over)| axis != Some(*a) || *over != (form.up[*a] < 0.0));
-    let instead = others.filter(|(a, over)| hang::hang(form, &all[*a], *over, printed).is_none()).max_by_key(|(a, over)| foot(&all[*a], *over));
+    let instead = others.filter(|(a, over)| hang::hang(form, &grids[*a], *over, printed).is_none()).max_by_key(|(a, over)| foot(form, &grids[*a], *over));
     Some(Found { fault: Fault::Hangs { far: hang.far, bridge: hang.bridge, area: hang.area, instead }, craft: Craft::Printed, at: hang.at })
 }
 
 /// How much of a form would lie on the plate: the more, the better it stands.
-fn foot(spans: &Spans, over: bool) -> usize {
-    let low = |s: &Span| if over { -s.hi } else { s.lo };
-    let foot = spans.all.iter().map(low).fold(f64::INFINITY, f64::min);
-    spans.all.iter().filter(|s| low(s) < foot + ON).count()
+fn foot(form: &Form, grid: &Grid, over: bool) -> usize {
+    let low = |lo: f64, hi: f64| if over { -hi } else { lo };
+    // The lowest line may not be quite as low as the lowest corner.
+    let height = |i: u32| dot(wide(form.body.p[i as usize]), grid.ways[2]);
+    let lowest = (0..form.body.p.len() as u32).map(|i| low(height(i), height(i))).fold(f64::INFINITY, f64::min);
+    let under = |t: &[u32; 3]| t.map(height).into_iter().any(|h| low(h, h) < lowest + 2.0 * ON);
+    let count = |marks: Marks| {
+        let cells = Cells::from(marks);
+        let spans = Spans::of(form, grid, &cells);
+        let low = |s: &Span| low(s.lo, s.hi);
+        let foot = spans.all.iter().map(low).fold(f64::INFINITY, f64::min);
+        (foot, spans.all.iter().filter(|s| low(s) < foot + ON).count())
+    };
+    let mut marks = Marks::none(grid.many);
+    form.body.tri.iter().filter(|t| under(t)).for_each(|t| grid.cover(*t, &mut marks));
+    match count(marks) {
+        (foot, count) if foot < lowest + ON => count,
+        _ => count(Marks::all(grid.many)).1,
+    }
 }
 
 /// The gap that is too narrow between two things, of which the `first` solids are one, if they
@@ -236,11 +258,13 @@ pub fn between(form: Form, first: usize) -> Option<Found> {
     let of = |solid: u32| (solid as usize) < first;
     let [a, b] = [true, false].map(|own| form.around(|s| of(s) == own));
     let form = &form.within([from_fn(|k| a[0][k].max(b[0][k])), from_fn(|k| a[1][k].min(b[1][k]))]);
-    let all = lines(form);
-    let craft = form.craft.iter().flatten().copied().min()?;
-    let joined = apart::joined(form, &all);
-    let touch = (0..form.solids as u32).any(|s| of(s) != of(joined[s as usize]));
-    let gap = gaps::narrow(form, &all, craft, craft.limits().fit, |a, b| (of(a) != of(b)).then_some(form.touch)).filter(|_| !touch)?;
+    let craft = *form.crafts.first()?;
+    let (tree, grids) = (Tree::of(form), Grid::all(form));
+    let things: Vec<u32> = alone(form).into_iter().map(|s| if of(s) { 0 } else { first as u32 }).collect();
+    if apart::joined(&tree, &grids, &things) != things {
+        return None;
+    }
+    let gap = gaps::narrow(form, &Close::of(&tree), &grids, craft, craft.limits().fit, |a, b| (of(a) != of(b)).then_some(form.touch))?;
     Some(Found { fault: Fault::Gap { wide: gap.wide }, craft, at: gap.at })
 }
 
@@ -316,6 +340,11 @@ mod tests {
         // Thinner than lines are apart, and yet it is found, and that it stands on the block.
         let pin = one(Milled, &[block(v3(2.0, 1.0, 2.0), V3::ZERO), block(v3(0.008, 1.5, 0.008), v3(0.371, 0.9, 0.217))]);
         assert!(pin.iter().all(|f| matches!(f, Fault::Thin { thick, .. } if near(*thick, 0.008))), "{pin:?}");
+        // So it is if it does not go in by more than that.
+        for x in [-0.569, -0.3, 0.1, 0.372, 0.7] {
+            let pin = one(Milled, &[block(v3(2.0, 0.5, 2.0), V3::ZERO), block(v3(0.012, 2.3, 0.012), v3(x, 0.49, 0.015))]);
+            assert!(pin.iter().all(|f| matches!(f, Fault::Thin { .. })), "{pin:?}");
+        }
     }
 
     #[test]

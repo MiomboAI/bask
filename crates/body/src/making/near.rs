@@ -53,6 +53,21 @@ fn between([a, b]: [W3; 2], [c, d]: [W3; 2]) -> (W3, W3) {
     (from_fn(|k| a[k] + s * u[k]), from_fn(|k| c[k] + t * v[k]))
 }
 
+/// Is there more than this between two triangles, seen from any side? Seen from their faces, and
+/// along an edge of each, they are apart if they are at all.
+pub fn are_apart(two: [[W3; 3]; 2], near: f64) -> bool {
+    let edges = two.map(|t| from_fn::<W3, 3, _>(|k| sub(t[(k + 1) % 3], t[k])));
+    let ups = edges.map(|e| cross(e[0], e[1]));
+    let apart = |way: W3| {
+        let [a, b] = two.map(|t| t.map(|p| dot(p, way))).map(|[a, b, c]| (a.min(b).min(c), a.max(b).max(c)));
+        (b.0 - a.1).max(a.0 - b.1) > near * dot(way, way).sqrt()
+    };
+    // Those that lie in one plane are seen from the edges of both.
+    let within = (0..2).flat_map(|k| edges[k].map(|e| cross(e, ups[k])));
+    let across = edges[0].iter().flat_map(|a| edges[1].map(|b| cross(*a, b)));
+    ups.into_iter().chain(within).chain(across).any(apart)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,5 +85,20 @@ mod tests {
         assert_eq!(of([[1.0, 0.2, 1.0], [1.0, 3.0, 1.0], [2.0, 3.0, 1.0]]), 0.2);
         assert_eq!(of([[1.0, -1.0, -0.25], [1.0, 1.0, -0.25], [1.0, 0.0, -9.0]]), 0.25);
         assert_eq!(of(flat.map(|[x, y, z]| [x + 7.0, y, z])), 3.0);
+    }
+
+    #[test]
+    fn triangles_are_apart_if_they_are_so_from_some_side() {
+        let flat = [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 0.0, 4.0]];
+        let apart = |b: [W3; 3], near: f64| are_apart([flat, b], near);
+        // Over each other, side by side in one plane though the boxes around them meet, and one
+        // through the other.
+        let above = flat.map(|[x, _, z]| [x, 0.3, z]);
+        assert_eq!([0.29, 0.31].map(|near| apart(above, near)), [true, false]);
+        let beside = [[4.1, 0.0, 4.1], [0.1, 0.0, 4.1], [4.1, 0.0, 0.1]];
+        assert_eq!([0.14, 0.15].map(|near| apart(beside, near)), [true, false]);
+        assert!(!apart([[1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [2.0, 0.0, 9.0]], 0.0));
+        // An edge that goes by another.
+        assert_eq!([0.24, 0.26].map(|near| apart([[1.0, -1.0, -0.25], [1.0, 1.0, -0.25], [1.0, 0.0, -9.0]], near)), [true, false]);
     }
 }

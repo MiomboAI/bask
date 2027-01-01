@@ -711,8 +711,10 @@ at both ends. A short one is a wall that may be too thin (`thick`), between two 
 be a gap that is too narrow (`gaps`), what begins over nothing may `hang`, and where two
 solids have a span in common they hold together or else come `apart`. The lines only find
 a place: how thick or wide it is there is measured between the two faces, so it does not
-depend on where they go. `holes` are true faces that are round, and `corners` edges from
-which a ray finds no way out for a cutter.
+depend on where they go. Most of them would find nothing, so a `tree` of boxes around the
+faces first tells which are `close` to each other, and only the `cells` of the grid are
+laid in which a line may tell something. `holes` are `round` faces, and `corners` edges
+from which a ray finds no way out for a cutter.
 
 A `Solid` has the true faces of a body. A mesh does not say them, so they are found
 again: `pieces` puts together the triangles in one plane, and `faces` looks among those

@@ -4,9 +4,10 @@
 //! level than that needs something under it, unless it is a short lip, or a bridge from one
 //! wall to another.
 
+use super::cells::{Cells, Marks};
 use super::form::Form;
 use super::near::central;
-use super::spans::Spans;
+use super::spans::{Grid, Spans};
 use super::thick::{long, AROUND};
 use crate::wide::{dot, wide, W3};
 use std::cmp::Reverse;
@@ -42,12 +43,24 @@ struct Ceiling {
     near: f64,
 }
 
-/// What hangs over nothing if the form stands with the way of these lines up, or `over` on
-/// its head, but only what `counts`: a triangle that is made so.
-pub fn hang(form: &Form, spans: &Spans, over: bool, counts: impl Fn(u32) -> bool) -> Option<Hang> {
+/// What hangs over nothing if the form stands with the way of the lines of this grid up, or
+/// `over` on its head, but only what `counts`: a triangle that is made so.
+pub fn hang(form: &Form, grid: &Grid, over: bool, counts: impl Fn(u32) -> bool) -> Option<Hang> {
     let side = if over { -1.0 } else { 1.0 };
-    let up = spans.ways[2].map(|c| side * c);
+    let up = grid.ways[2].map(|c| side * c);
     let foot = form.body.p.iter().map(|p| dot(wide(*p), up)).fold(f64::INFINITY, f64::min);
+    let is_ceiling = |t: u32| dot(form.looks[t as usize], up) < -STEEP && counts(t);
+    let mut marks = Marks::none(grid.many);
+    for (_, corners) in (0..).zip(&form.body.tri).filter(|(t, _)| is_ceiling(*t)) {
+        if corners.iter().any(|i| dot(wide(form.body.p[*i as usize]), up) > foot + LAYER) {
+            grid.cover(*corners, &mut marks);
+        }
+    }
+    if marks.is_empty() {
+        return None;
+    }
+    let cells = Cells::from(marks.spread());
+    let spans = Spans::of(form, grid, &cells);
     // Where matter begins, where it ends, and the face that it begins with.
     let seen = |k: usize| {
         let s = spans.all[k];
@@ -57,7 +70,7 @@ pub fn hang(form: &Form, spans: &Spans, over: bool, counts: impl Fn(u32) -> bool
     let mut all: Vec<Ceiling> = vec![];
     for (k, at) in spans.places().enumerate() {
         let (low, _, face) = seen(k);
-        if dot(form.looks[face as usize], up) < -STEEP && low > foot + LAYER && counts(face) {
+        if is_ceiling(face) && low > foot + LAYER {
             of[k] = all.len() as u32;
             all.push(Ceiling { span: k, at, low, far: [f64::INFINITY; 8], near: f64::INFINITY });
         }

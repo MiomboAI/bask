@@ -5,11 +5,11 @@
 
 use super::form::Form;
 use super::near::{central, measured};
-use super::spans::{across, Span, Spans, ALONG};
-use super::{Craft, SLACK};
+use super::cells::Marks;
+use super::close::{Between, Close};
+use super::spans::{across, laid, Grid, Span, Spans, ALONG};
+use super::{Craft, Limits, SLACK};
 use crate::wide::{dot, W3};
-use em_base::{par, V3};
-use em_geo::{Ray, Shape};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -68,6 +68,12 @@ impl Short {
         form.grain.powi(2) / self.lean
     }
 
+    /// Is it told by what is right beside it whether it is too thin?
+    fn is_known(&self) -> bool {
+        let limits = self.craft.limits();
+        !self.level || self.far <= limits.reach || self.thick < SLACK * limits.held || self.thick >= SLACK * limits.wall
+    }
+
     /// Is it, if it is so `thick` there?
     fn is_too_thin(&self, thick: f64) -> bool {
         let limits = self.craft.limits();
@@ -75,16 +81,31 @@ impl Short {
     }
 }
 
+/// How thick a wall is of interest at most, cm.
+pub fn reach(limits: Limits) -> f64 {
+    SLACK * limits.wall
+}
+
 /// The thinnest thing of each craft that is thinner than that allows, but for what has a
 /// `told` triangle on one side.
-pub fn thin(form: &Form, all: &[Spans; 3], told: &impl Fn(u32) -> bool) -> Vec<Thin> {
-    let shorts = par::map(3, |k| shorts(form, &all[k]));
-    let mut shape = None;
+pub fn thin(form: &Form, close: &Close, grids: &[Grid; 3], told: &impl Fn(u32) -> bool) -> Vec<Thin> {
+    let most = |from: u32, to: u32| form.craft[from as usize].or(form.craft[to as usize]).map(|c| c.limits().wall);
+    let along = |marks: [Marks; 3]| laid(form, grids, marks, |spans| shorts(form, spans));
+    let mut all = None;
+    if !close.pointed {
+        let marks = close.lines(grids, close.pairs.iter().filter(|p| p.what == Between::Matter), |a, b| most(a, b).map(|m| SLACK * m));
+        if marks.iter().all(Marks::is_empty) {
+            return vec![];
+        }
+        // Where something thicker is right beside all that is thin no one has to look farther.
+        all = Some(along(marks)).filter(|all| all.iter().flatten().all(Short::is_known));
+    }
+    let shorts = all.unwrap_or_else(|| along(close.lines(grids, close.all_thin().iter(), most)));
     let crafts = [Craft::Printed, Craft::Milled].into_iter();
     crafts.filter_map(|craft| {
-        let (level, other): (Vec<&Short>, Vec<&Short>) = shorts.iter().flatten().filter(|s| s.craft == craft && s.is_too_thin(s.thick) && !s.faces.iter().any(|t| told(*t))).partition(|s| s.level);
+        let (level, other): (Vec<&Short>, Vec<&Short>) = shorts.iter().flatten().filter(|s| s.craft == craft && s.is_too_thin(s.thick) && !s.faces.iter().any(|t| told(*t))).filter(|s| s.level || close.pointed).partition(|s| s.level);
         // A pin has no two faces that are level with each other.
-        wall(form, level).or_else(|| pin(form, shape.get_or_insert_with(|| form.shape()), other))
+        wall(form, level).or_else(|| pin(form, close, other))
     })
     .collect()
 }
@@ -136,9 +157,9 @@ fn wall(form: &Form, mut all: Vec<&Short>) -> Option<Thin> {
     Some(Thin { thick: some(form, thick), at, area: Some(area), craft: all[0].craft })
 }
 
-fn pin(form: &Form, shape: &Shape, all: Vec<&Short>) -> Option<Thin> {
+fn pin(form: &Form, close: &Close, all: Vec<&Short>) -> Option<Thin> {
     let step = all.len().div_ceil(ROUND).max(1);
-    let through = all.into_iter().step_by(step).filter_map(|s| straight(form, shape, s).map(|(thick, at)| Thin { thick, at, area: None, craft: s.craft }));
+    let through = all.into_iter().step_by(step).filter_map(|s| straight(form, close, s).map(|(thick, at)| Thin { thick, at, area: None, craft: s.craft }));
     through.filter(|t| t.thick < SLACK * t.craft.limits().wall).min_by(|a, b| a.thick.total_cmp(&b.thick)).map(|t| Thin { thick: some(form, t.thick), ..t })
 }
 
@@ -159,10 +180,10 @@ fn shorts(form: &Form, spans: &Spans) -> Vec<Short> {
             continue;
         }
         let faces = [s.from, s.to];
-        let (way, lean, level) = across(faces.map(|t| form.looks[t as usize]), spans.ways[2]);
+        let (way, lean, level) = across(faces.map(|t| form.looks[t as usize]), spans.grid.ways[2]);
         let thick = (s.hi - s.lo) * lean;
         if thick < limit && lean >= ALONG {
-            let best = spans.ways.iter().all(|w| dot(*w, way).abs() <= lean + 1e-9);
+            let best = spans.grid.ways.iter().all(|w| dot(*w, way).abs() <= lean + 1e-9);
             of[k] = all.len() as u32;
             let [from, middle] = [s.lo, 0.5 * (s.lo + s.hi)].map(|high| spans.point(at, high));
             all.push(Short { span: k, at, from, middle, faces, thick, lean, level, last: false, best, craft, far: f64::INFINITY });
@@ -212,16 +233,18 @@ pub fn long(step: [isize; 2]) -> f64 {
 }
 
 /// Straight through from the face where the line comes in, and where the middle of that is.
-fn straight(form: &Form, shape: &Shape, s: &Short) -> Option<(f64, W3)> {
+fn straight(form: &Form, close: &Close, s: &Short) -> Option<(f64, W3)> {
     let way = form.looks[s.faces[0] as usize].map(|c| -c);
-    let vector = |v: W3| V3::new(v[0] as f32, v[1] as f32, v[2] as f32);
-    let (mut times, mut begins) = (1, 2.0 * form.touch as f32);
-    while times > 0 {
-        let mut ray = Ray { o: vector(s.from), d: vector(way), tmin: begins, tmax: f32::INFINITY };
-        let (_, _, t) = shape.hit(&mut ray, 0.0).0?;
-        times += if dot(form.looks[t as usize], way) > 0.0 { -1 } else { 1 };
-        begins = ray.tmax * (1.0 + 1e-6) + 1e-7;
+    let (mut times, mut thick) = (1, 2.0 * form.touch);
+    for (far, t) in close.tree.along(s.from, way) {
+        // Two that have an edge in common may be met there, and that is once.
+        if far > thick {
+            times += if dot(form.looks[t as usize], way) > 0.0 { -1 } else { 1 };
+            thick = far + 0.1 * form.touch;
+        }
+        if times == 0 {
+            return Some((far, std::array::from_fn(|k| s.from[k] + 0.5 * far * way[k])));
+        }
     }
-    let thick = begins as f64;
-    Some((thick, std::array::from_fn(|k| s.from[k] + 0.5 * thick * way[k])))
+    None
 }

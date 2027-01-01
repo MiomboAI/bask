@@ -1,19 +1,21 @@
 //! Slots and clearances that are too narrow to stay open, or for any tool to get into.
 
+use super::close::{Between, Close};
 use super::form::Form;
 use super::near::{central, measured};
-use super::spans::{across, Spans, ALONG};
+use super::spans::{across, laid, Grid, Spans, ALONG};
 use super::thick::AROUND;
-use super::{Craft, SLACK};
+use super::{Craft, Limits, SLACK};
 use crate::groups::Groups;
-use crate::wide::{dot, wide, W3};
-use em_base::par;
+use crate::wide::{dot, W3};
 
 /// Where two round things touch the gap beside that gets as narrow as one likes. Of one
 /// that was meant most is no more than so many times as wide as its narrowest place.
 const EVEN: f64 = 3.0;
 /// So many places are measured in the end.
 const CLOSER: usize = 64;
+/// A face of something flat looks the same way at its corners, but for so much, as a cosine.
+const FLAT: f64 = 0.9999;
 /// And it goes on for so many times as far as it is wide, whichever way one goes.
 const DEEP: f64 = 1.0;
 
@@ -34,10 +36,19 @@ struct Narrow {
     best: bool,
 }
 
+/// How wide a gap is of interest at most, cm.
+pub fn reach(limits: Limits) -> f64 {
+    SLACK * limits.gap.max(limits.fit)
+}
+
 /// The narrowest gap that is narrower than `limit` in what is made by a craft. `counts` tells
 /// how wide one between these two solids is at least, or within one, if it counts.
-pub fn narrow(form: &Form, all: &[Spans; 3], craft: Craft, limit: f64, counts: impl Fn(u32, u32) -> Option<f64> + Sync) -> Option<Gap> {
-    let found = par::map(3, |k| narrowest(form, &all[k], craft, SLACK * limit, &counts));
+pub fn narrow(form: &Form, close: &Close, grids: &[Grid; 3], craft: Craft, limit: f64, counts: impl Fn(u32, u32) -> Option<f64> + Sync) -> Option<Gap> {
+    let limit = SLACK * limit;
+    let made = |t: u32| form.craft[t as usize] == Some(craft);
+    let most = |a: u32, b: u32| (made(a) || made(b)).then(|| counts(form.solid[a as usize], form.solid[b as usize])).flatten().map(|_| limit);
+    let marks = close.lines(grids, close.pairs.iter().filter(|p| p.what == Between::Air), most);
+    let found = laid(form, grids, marks, |spans| narrowest(form, spans, craft, limit, &counts));
     found.into_iter().flatten().min_by(|a, b| a.wide.total_cmp(&b.wide))
 }
 
@@ -56,11 +67,11 @@ fn narrowest(form: &Form, spans: &Spans, craft: Craft, limit: f64, counts: &impl
             continue;
         }
         let Some(least) = counts(form.solid[faces[0] as usize], form.solid[faces[1] as usize]) else { continue };
-        let (way, lean, level) = across(faces.map(|t| form.looks[t as usize]), spans.ways[2]);
+        let (way, lean, level) = across(faces.map(|t| form.looks[t as usize]), spans.grid.ways[2]);
         let wide = (above.lo - below.hi) * lean;
         if level && lean >= ALONG && wide < limit && wide > least {
             of[k] = all.len() as u32;
-            all.push(Narrow { faces, lo: below.hi, hi: above.lo, at, wide, best: spans.ways.iter().all(|w| dot(*w, way).abs() <= lean + 1e-9) });
+            all.push(Narrow { faces, lo: below.hi, hi: above.lo, at, wide, best: spans.grid.ways.iter().all(|w| dot(*w, way).abs() <= lean + 1e-9) });
         }
     }
     // Those that go on from line to line are one.
@@ -84,7 +95,7 @@ fn narrowest(form: &Form, spans: &Spans, craft: Craft, limit: f64, counts: &impl
         }
         // If most of its border is where it only gets wider, two round things come by each
         // other there, as the turns of a spring do. Flat ones have edges that may be round.
-        let flat = one.iter().filter(|n| n.1.faces.iter().all(|t| is_flat(form, *t))).count();
+        let flat = one.iter().filter(|n| n.1.faces.iter().all(|t| form.turns(*t) > FLAT)).count();
         let (ends, opens) = one.iter().map(|n| border(form, spans, n.1, &of)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         if 2 * flat < one.len() && ends <= opens {
             return None;
@@ -99,11 +110,6 @@ fn narrowest(form: &Form, spans: &Spans, craft: Craft, limit: f64, counts: &impl
     gaps.min_by(|a, b| a.wide.total_cmp(&b.wide))
 }
 
-/// Does a triangle look the same way everywhere, or does it stand for something round?
-fn is_flat(form: &Form, t: u32) -> bool {
-    form.body.tri[t as usize].iter().all(|i| dot(wide(form.body.n[*i as usize]), form.looks[t as usize]) > 0.9999)
-}
-
 /// To how many sides of a place the gap ends there, and to how many it gets wider.
 fn border(form: &Form, spans: &Spans, n: &Narrow, of: &[u32]) -> (u32, u32) {
     let (mut ends, mut opens) = (0, 0);
@@ -116,7 +122,7 @@ fn border(form: &Form, spans: &Spans, n: &Narrow, of: &[u32]) -> (u32, u32) {
             Some(k) => {
                 // One that goes on around a pin is only seen better along another axis.
                 let faces = [spans.all[k].to, spans.all[k + 1].from];
-                let (_, lean, level) = across(faces.map(|t| form.looks[t as usize]), spans.ways[2]);
+                let (_, lean, level) = across(faces.map(|t| form.looks[t as usize]), spans.grid.ways[2]);
                 opens += u32::from(!level || lean > 0.5);
             }
             None => ends += 1,

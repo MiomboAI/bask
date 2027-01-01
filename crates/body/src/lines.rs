@@ -32,16 +32,37 @@ impl Lines {
     /// Those along one axis, `wide` of them side by side along the next and `deep`
     /// along the last. The triangles go by the numbers of their corners in `p`.
     pub fn of(p: &[W3], tri: &[[u32; 3]], along: usize, [wide, deep]: [usize; 2]) -> Lines {
+        Lines::among(p, tri, along, [wide, deep], wide * deep, |_, _| true, |y, x| x.map(move |x| (x, x + wide * y)))
+    }
+
+    /// Only `count` of them: `any` says whether there may be some in these columns and rows, and
+    /// `laid` which of a part of a row there are, and their numbers.
+    pub fn among<I: Iterator<Item = (usize, usize)>>(
+        p: &[W3],
+        tri: &[[u32; 3]],
+        along: usize,
+        [wide, deep]: [usize; 2],
+        count: usize,
+        any: impl Fn(&Range<usize>, &Range<usize>) -> bool,
+        laid: impl Fn(usize, Range<usize>) -> I,
+    ) -> Lines {
         let [u, v] = [(along + 1) % 3, (along + 2) % 3];
         let mut found: Vec<(usize, Crossing)> = vec![];
-        let mut from = vec![0; wide * deep + 1];
+        let mut from = vec![0; count + 1];
         for (of, t) in (0..).zip(tri) {
             let [a, b, c] = t.map(|i| p[i as usize]).map(|p| [p[u], p[v], p[along]]);
             let reach = |k: usize| (a[k].min(b[k]).min(c[k]), a[k].max(b[k]).max(c[k]));
-            let all = middles(reach(0), wide);
-            for y in middles(reach(1), deep) {
+            let (all, rows) = (middles(reach(0), wide), middles(reach(1), deep));
+            if all.is_empty() || rows.is_empty() || !any(&all, &rows) {
+                continue;
+            }
+            for y in rows {
+                if laid(y, all.clone()).next().is_none() {
+                    continue;
+                }
                 let row = y as f64 + 0.5;
-                for x in if all.len() > FEW { middles(within([a, b, c], row, reach(0)), wide) } else { all.clone() } {
+                let part = if all.len() > FEW { middles(within([a, b, c], row, reach(0)), wide) } else { all.clone() };
+                for (x, line) in laid(y, part) {
                     let p = [x as f64 + 0.5, row];
                     let (k, out) = left_of(&a, &b, p);
                     let (i, left) = left_of(&b, &c, p);
@@ -53,12 +74,12 @@ impl Lines {
                         continue;
                     }
                     let far = if i + j + k == 0.0 { a[2] } else { (i * a[2] + j * b[2] + k * c[2]) / (i + j + k) };
-                    found.push((x + wide * y, Crossing { far, out, of }));
-                    from[x + wide * y + 1] += 1;
+                    found.push((line, Crossing { far, out, of }));
+                    from[line + 1] += 1;
                 }
             }
         }
-        (0..wide * deep).for_each(|k| from[k + 1] += from[k]);
+        (0..count).for_each(|k| from[k + 1] += from[k]);
         let mut all = vec![Crossing { far: 0.0, out: false, of: 0 }; found.len()];
         let mut to = from.clone();
         for (line, c) in found {
@@ -76,7 +97,7 @@ impl Lines {
 }
 
 /// Those of `most` squares whose middles are from `lo` to `hi`.
-fn middles((lo, hi): (f64, f64), most: usize) -> Range<usize> {
+pub(crate) fn middles((lo, hi): (f64, f64), most: usize) -> Range<usize> {
     let (lo, hi) = (lo - 0.5, hi - 0.5);
     // The first is rounded up and the last down.
     let first = lo as usize + usize::from(lo > (lo as usize) as f64);
@@ -84,7 +105,7 @@ fn middles((lo, hi): (f64, f64), most: usize) -> Range<usize> {
 }
 
 /// From where to where a row is within a triangle that reaches from `lo` to `hi`.
-fn within([a, b, c]: [W3; 3], row: f64, (mut lo, mut hi): (f64, f64)) -> (f64, f64) {
+pub(crate) fn within([a, b, c]: [W3; 3], row: f64, (mut lo, mut hi): (f64, f64)) -> (f64, f64) {
     let left = turn(&a, &b, [c[0], c[1]]) > 0.0;
     for (a, b) in [(a, b), (b, c), (c, a)].into_iter().filter(|(a, b)| (b[1] - a[1]).abs() > LEVEL) {
         let x = a[0] + (row - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
