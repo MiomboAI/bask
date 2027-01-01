@@ -583,7 +583,7 @@ mod tests {
         let mut pane = wall(v3(-318.0, 90.0, -300.0), v3(-312.0, 220.0, -180.0));
         pane.materials = vec![Arc::new(Material { slots: vec![em_scene::Slot::Clear], ..Material::default() })];
         items.push(pane);
-        let matter = Matter::new(items.iter(), 0.0, |_| false);
+        let matter = Matter::new(items.iter(), 0.0, &[], |_| false);
         let o = v3(0.0, 150.0, -240.0);
         let dirs = [
             v3(-1.0, 0.0, 0.0),
