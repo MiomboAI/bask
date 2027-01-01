@@ -28,6 +28,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-sound` | cues -> stereo: voices by physical model, score, rooms, loudness | pictures |
 | `em-lang` | source -> `Film` -> `Stage` -> `Scene`; standard library in `std/*.em` | the renderer |
 | `em-cli` | the `em` command | |
+| `em-web` | one picture of a film in a browser, as WebAssembly | files, threads, clocks |
 | `em-evals` | the `evals` command, no part of the product: blind tests, briefs, lengths of films, damaged films ([`evals`](../evals/README.md)) | the renderer |
 
 `em-lang` and `em-render` meet only in `em-scene`. Keep it that way.
@@ -796,6 +797,18 @@ makes one of those of solids that overlap. An `Exact` is a model by the true fac
 its bodies, and `step` writes that down, with every copy of a thing only once. `em
 save` says of which things the volume comes out too large, since only `voxels` fills
 what solids share a single time.
+
+## In a browser (`em-web`)
+
+The same engine as a WebAssembly module of 8 MB (3 MB packed) that imports nothing. `Take::new`
+sets up one moment of a film and `picture` takes it as often as one likes, each `pass` with
+other paths of light, so that the mean of many passes gets cleaner and cleaner. The page at
+[miombo.com/bask](https://miombo.com/bask/) loads the module in several workers and shows that
+mean as it comes. It is built with
+
+    RUSTFLAGS="-C target-feature=+simd128" cargo build --release --target wasm32-unknown-unknown -p em-web
+
+A module has one thread and at most 4 GB of memory, so the largest landscapes need the program.
 
 ## The program (`em-cli`)
 

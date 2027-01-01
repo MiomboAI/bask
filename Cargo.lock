@@ -156,3 +156,14 @@ dependencies = [
 [[package]]
 name = "em-type"
 version = "0.3.0"
+
+[[package]]
+name = "em-web"
+version = "0.3.0"
+dependencies = [
+ "em-base",
+ "em-lang",
+ "em-post",
+ "em-render",
+ "em-scene",
+]

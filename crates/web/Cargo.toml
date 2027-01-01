@@ -1,0 +1,15 @@
+[package]
+name = "em-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+em-base.workspace = true
+em-lang.workspace = true
+em-post.workspace = true
+em-render.workspace = true
+em-scene.workspace = true

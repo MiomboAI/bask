@@ -10,6 +10,8 @@
 A pure Rust, low-footprint, highly performant rendering engine for photorealistic images and videos, designed to work with modest open-weight LLMs.
 **No AI video model. No GPU. No Blender.**
 
+**[Make a picture in your browser](https://miombo.com/bask/)**, nothing to install.
+
 https://github.com/user-attachments/assets/c8b1e18e-cfaa-4c30-9043-27bf53bd3ab1
 
 These lines are the whole film. DeepSeek, an open-weight model, wrote them:
