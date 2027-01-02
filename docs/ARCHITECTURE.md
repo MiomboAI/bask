@@ -800,11 +800,16 @@ what solids share a single time.
 
 ## In a browser (`em-web`)
 
-The same engine as a WebAssembly module of 8 MB (3 MB packed) that imports nothing. `Take::new`
-sets up one moment of a film and `picture` takes it as often as one likes, each `pass` with
-other paths of light, so that the mean of many passes gets cleaner and cleaner. The page at
-[miombo.com/bask](https://miombo.com/bask/) loads the module in several workers and shows that
-mean as it comes. It is built with
+The [WebAssembly build](../crates/web/src/lib.rs) renders a single frame on the viewer’s
+device. The module is about 8 MB (3 MB compressed) and has no imports. `Take::new` sets up
+one moment of a film. Each call to `picture` with a different `pass` samples new paths of
+light. Averaging the passes reduces noise.
+
+[See the frame](https://miombo.com/bask/#webassembly) two seconds into
+[Sunset](../scenes/sunset.em). The site serves the finished still so visitors can see it
+without downloading the renderer.
+
+Build the module with
 
     RUSTFLAGS="-C target-feature=+simd128" cargo build --release --target wasm32-unknown-unknown -p em-web
 
