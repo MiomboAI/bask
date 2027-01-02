@@ -82,7 +82,7 @@ impl Bead {
 
     /// The line of its foot, as `seg` places around it, and how far each has
     /// strayed.
-    fn line(&self, seg: usize) -> Vec<(V3, f32)> {
+    pub fn line(&self, seg: usize) -> Vec<(V3, f32)> {
         let place = |j: usize| {
             let a = TAU * j as f32 / seg as f32;
             let at = j as f32 / seg as f32 * self.line.len() as f32;

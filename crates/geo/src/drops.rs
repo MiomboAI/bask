@@ -25,6 +25,9 @@ const STEEP: [f32; 2] = [0.47, 0.84];
 /// How far along the foot, as an angle, a notch in it is drawn round.
 const EASE: f32 = 0.6;
 
+/// Places at which the foot of one is known.
+const AROUND: usize = 24;
+
 /// One of them, of radius `r` in the mean.
 pub struct Drop {
     pub r: f32,
@@ -108,10 +111,39 @@ impl Drop {
         })
     }
 
+    /// The line in which it meets the pane, as places around it.
+    pub fn foot(&self) -> impl Iterator<Item = V3> + '_ {
+        self.bead.line(AROUND).into_iter().map(|(p, _)| Drop::upright(p))
+    }
+
     /// Where a place or a direction on it is on a pane seen from the front, x to
     /// the right, y up and z out of it.
     pub fn upright(p: V3) -> V3 {
         v3(-p.z, -p.x, p.y)
+    }
+}
+
+/// The glass that a drop covers, by the places around it.
+pub struct Foot(pub Vec<V3>);
+
+impl Foot {
+    fn sides(&self) -> impl Iterator<Item = (V3, V3)> + '_ {
+        self.0.iter().zip(self.0.iter().cycle().skip(1)).map(|(a, b)| (*a, *b))
+    }
+
+    fn holds(&self, p: V3) -> bool {
+        let right = |(a, b): &(V3, V3)| (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y);
+        self.sides().filter(right).count() % 2 == 1
+    }
+
+    pub fn meets(&self, other: &Foot) -> bool {
+        other.0.iter().any(|p| self.holds(*p)) || self.0.iter().any(|p| other.holds(*p))
+    }
+
+    /// Whether a round one of radius `r` at `p` touches it.
+    pub fn touches(&self, p: V3, r: f32) -> bool {
+        let off = |(a, b): (V3, V3)| (a + (b - a) * ((p - a).dot(b - a) / (b - a).len2().max(1e-12)).clamp(0.0, 1.0) - p).len();
+        self.holds(p) || self.sides().any(|side| off(side) < r)
     }
 }
 

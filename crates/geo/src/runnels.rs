@@ -4,7 +4,7 @@
 //! has the same corners at all times, close to where they were, so it blurs
 //! like anything that moves and is quick to trace again.
 
-use crate::drops::{self, drop, Drop};
+use crate::drops::{self, drop, Drop, Foot};
 use crate::Mesh;
 use em_base::hash::{combine, mix32, unit, Rng};
 use em_base::{v3, V3};
@@ -24,6 +24,8 @@ const FINEST: f32 = 0.2;
 const PATCH: f32 = 6.0;
 const POOR: f32 = 0.15;
 const EVEN: (f32, f32) = (0.75, 3.0);
+/// How far one reaches from its middle at most, in radii.
+const FAR: f32 = 2.5;
 /// Small drops outnumber large ones by this power of the radius.
 const POWER: f32 = 2.3;
 /// Height of one that runs over its radius.
@@ -278,7 +280,12 @@ impl Runnels {
         let alone = |l: &&Left| !all.iter().any(|o| (o.r, o.k) > (l.r, l.k) && o.touches(l.at, l.r));
         let mut left: Vec<Left> = all.iter().filter(alone).copied().collect();
         for &(p, r, key) in settled.iter().filter(|(p, ..)| (p.x - t.x).abs() < 2.5) {
-            for l in left.iter_mut().filter(|l| r > l.r && l.touches(p, r)) {
+            let close = |l: &&mut Left| r > l.r && (p - l.at).len() < FAR * Pull::longest(self.drawn) * r + 1.1 * l.r;
+            let mut foot = None;
+            for l in left.iter_mut().filter(close) {
+                if !foot.get_or_insert_with(|| self.foot(p, r, key)).touches(l.at, l.r) {
+                    continue;
+                }
                 // It grows until the two touch.
                 let apart = (((p - l.at).len() - l.r) / r).clamp(0.0, 1.0);
                 let falls = self.taken(run, p, r).map_or(f32::NEG_INFINITY, |_| self.back(run, p, key) + grows(r) * apart);
@@ -333,7 +340,38 @@ impl Runnels {
                 }
             }
         }
-        out
+        self.parted(out)
+    }
+
+    /// Those of the drops `all`, large ones first, that do not lie over a larger
+    /// one: where two have met, they reach far beyond their radius.
+    fn parted(&self, all: Vec<(V3, f32, u32)>) -> Vec<(V3, f32, u32)> {
+        let cell = 2.0 * FAR * self.big * Pull::longest(self.drawn);
+        let mut near: HashMap<(i32, i32), Vec<(V3, f32, Foot)>> = HashMap::new();
+        let free = |&(p, r, key): &(V3, f32, u32)| {
+            let foot = self.foot(p, r, key);
+            let c = ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32);
+            let mut around = (0..9).filter_map(|k| near.get(&(c.0 + k % 3 - 1, c.1 + k / 3 - 1))).flatten();
+            let reach = |r: f32| r * FAR * Pull::longest(self.drawn);
+            if around.any(|(q, s, other)| (*q - p).len() < reach(r) + reach(*s) && other.meets(&foot)) {
+                return false;
+            }
+            near.entry(c).or_default().push((p, r, foot));
+            true
+        };
+        all.into_iter().filter(free).collect()
+    }
+
+    /// The line around a drop, a little outside of it.
+    fn foot(&self, at: V3, r: f32, key: u32) -> Foot {
+        let (shape, _) = drop(r, key, self.greasy);
+        let pull = Pull::new(self.drawn, r, key);
+        let (sin, cos) = self.lean(r, key).to_radians().sin_cos();
+        let place = |p: V3| {
+            let (p, _) = pull.on(p / shape.r, V3::Z);
+            at + v3(p.x * cos + p.y * sin, p.y * cos - p.x * sin, 0.0) * (1.06 * r)
+        };
+        Foot(shape.foot().map(place).collect())
     }
 
     /// No two give way to the wind alike, large ones more than others.
@@ -760,6 +798,28 @@ mod tests {
             let (_, n) = on(0.5, 0.3);
             for d in [on(0.5 + e, 0.3).0 - on(0.5 - e, 0.3).0, on(0.5, 0.3 + e).0 - on(0.5, 0.3 - e).0] {
                 assert!(d.norm().dot(n).abs() < 5e-3, "{k}: {}", d.norm().dot(n));
+            }
+        }
+    }
+
+    /// None lies over another, however far it reaches, and each is where its foot
+    /// is said to be.
+    #[test]
+    fn none_lies_over_another() {
+        for (big, drawn) in [(BIG, 0.0), (0.44, 0.0), (0.44, 1.0)] {
+            let on = Runnels { wide: 6.0, thick: 1.5, runs: 0.0, wind: -6.0, greasy: 0.86, big, drawn, ..pane(0.0) };
+            let all = on.settled();
+            let feet: Vec<Foot> = all.iter().map(|(p, r, key)| on.foot(*p, *r, *key)).collect();
+            for (i, a) in feet.iter().enumerate() {
+                let over = feet[..i].iter().position(|b| a.meets(b));
+                assert!(over.is_none(), "{:?} {:?}", all[i], all[over.unwrap_or(0)]);
+            }
+            for (&(p, r, key), foot) in all.iter().zip(&feet).take(60) {
+                let mut m = Mesh::default();
+                on.bead(&mut m, Place { at: p, lean: on.lean(r, key) }, r, 1.0, key);
+                let rim = m.p.iter().filter(|q| q.z < 1e-6).map(|q| (*q - p).len()).fold(0.0, f32::max);
+                let far = foot.0.iter().map(|q| (*q - p).len()).fold(0.0, f32::max);
+                assert!((rim * 1.06 / far - 1.0).abs() < 0.06 && far < FAR * Pull::longest(drawn) * r, "{rim} {far} {r}");
             }
         }
     }
