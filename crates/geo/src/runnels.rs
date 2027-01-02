@@ -39,6 +39,11 @@ const RUNS: (f32, f32) = (0.17, 0.29);
 /// Times that it gets stuck on its way, and small ones it leaves behind.
 const STOPS: u32 = 7;
 const LEFT: u32 = 70;
+/// Seconds that a drop which clings takes to gather again, for every cm of its
+/// radius over a millimetre.
+const GATHER: f32 = 12.0;
+/// Share of them that is left by any one.
+const STAY: f32 = 0.4;
 /// Most drops that are made; the smallest on a large pane, which is seen from
 /// further away, are left out.
 const MOST: f32 = 15_000.0;
@@ -233,7 +238,8 @@ impl Runnels {
                 return smooth(gone, gone - 0.03, self.time);
             }
             let back = t.period * (0.5 + unit(combine(key, run.key)));
-            smooth(back, back + 0.04, self.time - gone)
+            // A small one is there as soon as it lands, a large one gathers.
+            smooth(back, back + 0.04 + GATHER * (r - 0.1).max(0.0), self.time - gone)
         };
         t.runs(self.time).map(after).into_iter().fold(1.0, f32::min)
     }
@@ -292,10 +298,11 @@ impl Runnels {
             let u = |i: u32| unit(combine(key, i));
             let y = t.top * (1.0 - (k as f32 + u(0)) / LEFT as f32);
             let share = 0.08 + 0.42 * u(1).powi(3);
-            let life = t.period * 0.45 * u(3);
-            let left_by = |run: &Run| {
-                let age = self.time - run.passes(y - run.r * 4.0);
-                run.r * smooth(0.0, 0.05, age) * smooth(life, life - 0.05, age)
+            // It stays where it is until the next one comes: nothing else
+            // takes a drop off a pane in front of somebody's eyes.
+            let left_by = |run: &Run| match unit(combine(key, run.key)) < STAY {
+                true => run.r * smooth(0.0, 0.05, self.time - run.passes(y - run.r * 4.0)),
+                false => 0.0,
             };
             // The next one takes along what the one before has left.
             let r = left_by(&now).max(left_by(&before) * smooth(0.0, 0.03, now.passes(y) - self.time));
@@ -545,6 +552,39 @@ mod tests {
             was = now;
         }
         assert!(moved > 0.1, "{moved}");
+    }
+
+    /// A drop that is gone from one picture to the next has been taken along: one
+    /// that ran down was there.
+    #[test]
+    fn drops_go_only_where_one_runs() {
+        let step = 1.0 / 24.0;
+        let mut was = pane(0.0).mesh();
+        let mut gone = 0;
+        for k in 1..600 {
+            let on = pane(k as f32 * step);
+            let (now, tracks) = (on.mesh(), on.tracks());
+            let wide = |m: &Mesh, t: [u32; 3]| {
+                let q = t.map(|i| m.p[i as usize]);
+                (q[1] - q[0]).cross(q[2] - q[0]).len()
+            };
+            for t in &now.tri {
+                let (a, b) = (wide(&was, *t), wide(&now, *t));
+                let p = was.p[t[0] as usize];
+                // Those at the foot of the pane have run out of it.
+                if a < 1e-5 || b > a * 0.3 || p.y < 0.7 {
+                    continue;
+                }
+                gone += 1;
+                let taken = tracks.iter().any(|t| {
+                    let y = t.runs(on.time)[0].front(on.time);
+                    (v3(t.x(y), y, 0.0) - p).len() < 1.6
+                });
+                assert!(taken, "at {} s one at {p:?} is gone by itself", on.time);
+            }
+            was = now;
+        }
+        assert!(gone > 100, "{gone}");
     }
 
     /// A drop that wind has drawn out holds as much water, and its normals still
