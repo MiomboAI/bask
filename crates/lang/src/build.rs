@@ -96,6 +96,8 @@ pub struct Cache {
     pub flocks: HashMap<u64, Rc<Flock>>,
     /// Open water, by `sea` statement.
     pub seas: HashMap<u64, Rc<Swell>>,
+    /// Cover placements of the current and previous instant, reused when base and `where` match.
+    pub(crate) covers: [HashMap<u64, Arc<[Option<Xf>]>>; 2],
     pub grain: Grain,
 }
 
@@ -109,12 +111,21 @@ impl Cache {
         self.crops.clear();
         self.seas.clear();
         self.flocks.clear();
+        self.covers.iter_mut().for_each(HashMap::clear);
+    }
+
+    /// Advance per-instant passing caches to time `t`.
+    pub(crate) fn new_instant(&mut self, t: f32) {
+        self.shapes.new_instant(t);
+        self.covers.swap(0, 1);
+        self.covers[0].clear();
     }
 
     /// Let go of whatever holds shapes only because it may be asked for again.
     pub(crate) fn forget_unused(&mut self) {
         self.defs.clear();
         self.bent.clear();
+        self.covers.iter_mut().for_each(HashMap::clear);
     }
 }
 

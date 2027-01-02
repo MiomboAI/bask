@@ -794,7 +794,7 @@ fn is_sky(c: &Cmd) -> bool {
 
 /// Run all statements of a shot at scene time `t`.
 fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Builder<'c>, Moment) {
-    cache.shapes.new_instant(t);
+    cache.new_instant(t);
     let mut b = Builder::new(&film.lib, cache);
     b.errors.extend(hollow(&film.lib));
     b.env.clock = Clock { t, dur: film.shots[shot].dur };

@@ -109,18 +109,28 @@ impl Builder<'_> {
             (parts, vec![], reach)
         };
         let keep = |p: V3| field.as_ref().map_or(1.0, |f| f.eval_points(&[p], 0.0)[0]);
-        let spots = match vals.get(SPIRAL) {
-            Some(_) => spiral(base, n, keep, rnd),
+        let spots: Arc<[Option<Xf>]> = match vals.get(SPIRAL) {
+            Some(_) => spiral(base, n, keep, rnd).into(),
             None if self.env.timed => {
-                let keep = |p: &[V3]| field.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(p, 0.0));
-                rooted::rooted_in(base, &reach, field.as_ref(), keep, seed)
+                let ckey = cover_key(base, &reach, field.as_ref().map(|f| f.key()), seed);
+                if let Some(hit) = self.cache.covers[0].get(&ckey).cloned() {
+                    hit
+                } else if let Some(hit) = self.cache.covers[1].remove(&ckey) {
+                    self.cache.covers[0].insert(ckey, hit.clone());
+                    hit
+                } else {
+                    let keep = |p: &[V3]| field.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(p, 0.0));
+                    let made: Arc<[Option<Xf>]> = rooted::rooted_in(base, &reach, field.as_ref(), keep, seed).into();
+                    self.cache.covers[0].insert(ckey, made.clone());
+                    made
+                }
             }
-            None => strewn(base, &reach, keep, rnd),
+            None => strewn(base, &reach, keep, rnd).into(),
         };
         let press = vals.get("press").and_then(|v| v.nums()).unwrap_or_default();
         let depth = press.first().copied().unwrap_or(0.0);
         if variants.is_empty() {
-            for (i, (mut g, m)) in parts.into_iter().zip(spots).enumerate() {
+            for (i, (mut g, &m)) in parts.into_iter().zip(spots.iter()).enumerate() {
                 let Some(m) = m else { continue };
                 if depth > 0.0 {
                     let radius = press.get(1).copied().unwrap_or(2.4 * reach[i]);
@@ -130,7 +140,7 @@ impl Builder<'_> {
                 out.repeat(&g, i);
             }
         } else {
-            for (i, m) in spots.into_iter().enumerate() {
+            for (i, &m) in spots.iter().enumerate() {
                 let Some(m) = m else { continue };
                 if depth > 0.0 {
                     let radius = press.get(1).copied().unwrap_or(2.4 * reach[i]);
@@ -226,6 +236,23 @@ pub fn strewn(base: &Solid, reach: &[f32], keep: impl Fn(V3) -> f32, rnd: &mut i
 /// points at once.
 pub fn rooted(base: &Solid, reach: &[f32], keep: impl Fn(&[V3]) -> Vec<f32> + Sync, seed: u64) -> Vec<Option<Xf>> {
     rooted::rooted_in(base, reach, None, keep, seed)
+}
+
+fn cover_key(base: &Solid, reach: &[f32], field: Option<u64>, seed: u64) -> u64 {
+    let mut k = hash::combine64(seed, field.unwrap_or(0));
+    k = hash::combine64(k, reach.len() as u64);
+    for &r in reach {
+        k = hash::combine64(k, r.to_bits() as u64);
+    }
+    for (p, xf) in base.group.solids() {
+        k = hash::combine64(k, p.shape.key());
+        for v in [xf.x, xf.y, xf.z, xf.o] {
+            for c in [v.x, v.y, v.z] {
+                k = hash::combine64(k, c.to_bits() as u64);
+            }
+        }
+    }
+    k
 }
 
 fn args_use_i(args: &[Arg]) -> bool {
