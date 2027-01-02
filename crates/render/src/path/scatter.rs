@@ -229,7 +229,11 @@ impl Tracer<'_> {
         };
         let (blur, half) = if shown.any() { self.patch(p, &idx, k.at) } else { (Fx8::zero(), Fx8::zero()) };
         let disc = blur / (half * 2.0).max(Fx8::splat(1e-9));
-        self.shine(p, &mut k, shown & disc.lt(Fx8::splat(SOFT)));
+        // Only direct views from the lens go into unfiltered `Part::Shine`.
+        // Behind refractions or curved mirrors a pixel's pupil cone spans many
+        // ripples while curvature inflates `half`, so the sun there belongs in
+        // `Part::Gloss` where the filter cleans it along facet boundaries.
+        self.shine(p, &mut k, shown & p.straight(&idx) & disc.lt(Fx8::splat(SOFT)));
         let disc = disc.to_array();
         // What it shows instead of itself is blurred by where that seems to be.
         for (l, i) in (shown & !k.first).each().map(|l| (l, idx[l] as usize)).filter(|(_, i)| p.beside[*i] == Beside::Lens) {

@@ -399,6 +399,12 @@ impl Paths {
         Mx8::from_bits((0..LANES).fold(0, |m, l| m | (self.is_unmet(idx[l] as usize) as u32) << l))
     }
 
+    /// Those of the paths `idx` that are still on their way straight from the
+    /// lens, without having bent off a mirror or through a clear body.
+    fn straight(&self, idx: &[u32; LANES]) -> Mx8 {
+        Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((self.beside[idx[l] as usize] == Beside::Lens) as u32) << l))
+    }
+
     fn sampler(&self, idx: &[u32; LANES]) -> Sampler8 {
         Sampler8 {
             seed: Ix8::from_array(from_fn(|l| self.seed[idx[l] as usize] as i32)),

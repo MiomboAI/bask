@@ -50,16 +50,16 @@ impl Tracer<'_> {
         let may = |(g, (f, a)): (usize, (&Faces, &Arrival))| {
             let s = surface(m, slots, g);
             let turned = (sun - V3x8::load_at(&p.d, &a.idx)).norm().dot(f.n).gt(Fx8::splat(LEAN));
-            a.active & p.unmet(&a.idx) & turned & f.ng.dot(sun).gt(zero) & (smooth(s.rough) | s.coat.gt(zero) & smooth(s.coat_rough))
+            a.active & p.unmet(&a.idx) & p.straight(&a.idx) & turned & f.ng.dot(sun).gt(zero) & (smooth(s.rough) | s.coat.gt(zero) & smooth(s.coat_rough))
         };
         if !faces.iter().zip(arrivals).enumerate().any(|all| may(all).any()) {
             return;
         }
-        // Only packets with smooth active lanes and known neighbours can have non-zero tilt.
+        // Only packets with smooth active lanes straight from the lens use tilt.
         let active: Vec<usize> = faces.iter().zip(arrivals).enumerate().filter_map(|(g, (_, a))| {
             let s = surface(m, slots, g);
-            let gloss = a.active & (smooth(s.rough) | s.coat.gt(zero) & smooth(s.coat_rough));
-            (gloss.any() && self.known(p, &a.idx).any()).then_some(g)
+            let gloss = a.active & p.straight(&a.idx) & (smooth(s.rough) | s.coat.gt(zero) & smooth(s.coat_rough));
+            gloss.any().then_some(g)
         }).collect();
         if active.is_empty() {
             return;

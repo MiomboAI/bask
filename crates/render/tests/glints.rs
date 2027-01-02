@@ -296,3 +296,45 @@ fn curved_glint_has_no_gaps_at_32_paths() {
     }
     assert!(failed.is_empty(), "{}", failed.join("; "));
 }
+
+/// Smooth ripples viewed through clear glass must route sunlight into
+/// `Part::Gloss` (for the filter) rather than unfiltered `Part::Shine`.
+#[test]
+fn refracted_ripples_go_to_gloss_not_shine() {
+    let dir = v3(0.0, 20.0, -28.0).norm();
+    let mut g = Graph::new();
+    let (x, z) = (g.input(Input::X), g.input(Input::Z));
+    let wave = |g: &mut Graph, n: N, steep: f32| {
+        let (turn, steep) = (g.k(std::f32::consts::TAU / 1.0), g.k(steep));
+        let turned = g.mul(n, turn);
+        let cos = g.un(Un::Cos, turned);
+        g.mul(cos, steep)
+    };
+    let outs = [g.k(0.01), g.k(0.01), g.k(0.01), g.k(0.25), wave(&mut g, x, 0.15), wave(&mut g, z, 0.15)];
+    let slots = vec![Slot::ColorR, Slot::ColorG, Slot::ColorB, Slot::Rough, Slot::ReliefX, Slot::ReliefZ];
+    let ripples = Arc::new(Material { program: g.compile(&outs), slots, ..Material::default() });
+    let glass = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| {
+        m.ior = 1.56;
+        m.interior = Some(Medium::VACUUM);
+    });
+    let mut slab = shapes::rounded_box(v3(20.0, 20.0, 2.0), 0.1, 2);
+    slab.transform(&Xf::translate(v3(0.0, 10.0, 14.0)));
+    let scene = Scene {
+        items: vec![item(shapes::plane(60.0, 60.0), ripples, 1), item(slab, glass, 2)],
+        lights: vec![Light::new(LightShape::Sun { dir, angle: 0.005 }, V3::splat(1000.0))],
+        camera: Camera {
+            xf: [Xf::look_at(v3(0.0, 20.0, 28.0), V3::ZERO, V3::Y); 2],
+            focal: 150.0,
+            fstop: 16.0,
+            focus: [18.0; 2],
+            ..Camera::default()
+        },
+        ..Scene::default()
+    };
+    let set = Settings { w: 16, h: 16, spp: 8, seed: 1, exact: false, ..Settings::default() };
+    let f = render(&scene, &mut ShotCache::default(), &set);
+    let shine: f32 = f.shine.light.mean.iter().map(|p| p.luma()).sum();
+    let gloss: f32 = f.lit[1].light.mean.iter().map(|p| p.luma()).sum();
+    assert_eq!(shine, 0.0, "refracted ripples leaked {shine} into Part::Shine");
+    assert!(gloss > 1.0, "expected refracted sunlight in Part::Gloss, got {gloss}");
+}
