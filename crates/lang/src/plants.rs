@@ -5,6 +5,7 @@ use crate::prims::D::*;
 use crate::prims::{Args, Prim};
 use em_geo::bloom::Bloom;
 use em_geo::dew::Dew;
+use em_geo::florets::Florets;
 use em_geo::plants::{Bristles, Clump, Fallen, Fronds, Leaf};
 use em_geo::profile::spline3;
 use em_geo::rocks::Rock;
@@ -221,6 +222,38 @@ pub const PLANTS: &[Prim] = &[
                 seed: a.num("seed") as u32,
             };
             Ok(b.mesh())
+        },
+    },
+    Prim {
+        // Florets or scales packed in a plant's golden spiral on a domed disc.
+        name: "florets",
+        params: &[
+            ("count", Req),
+            ("r", Req),
+            ("dome", Num(0.0)),
+            ("dent", Num(0.0)),
+            ("tall", Much(0.3)),
+            ("open", Num(0.0)),
+            ("flare", Num(0.55)),
+            ("lean", Num(22.0)),
+            ("coarse", Num(1.0)),
+            ("seed", Num(0.0)),
+        ],
+        points: false,
+        make: |a| {
+            let f = Florets {
+                count: a.count("count", 16_000)?,
+                radius: a.num("r"),
+                dome: a.num("dome"),
+                dent: a.num("dent"),
+                tall: a.num("tall"),
+                open: a.num("open").clamp(0.0, 1.0),
+                flare: a.num("flare").clamp(0.0, 2.0),
+                lean: a.num("lean").clamp(-60.0, 85.0),
+                coarse: a.num("coarse").clamp(1.0, 64.0),
+                seed: a.num("seed") as u32,
+            };
+            Ok(f.mesh())
         },
     },
     Prim {

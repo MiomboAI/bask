@@ -321,14 +321,38 @@ def buttercup h=22..36 r=1.15 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.
       blades 40/coarse s*.34 width s*.05*coarse radius s*.16 lean 30 curl 20 seg 2 seed 0..99999 petal color rgb(.72,.50,.02) foot rgb(.6,.42,.02)
       ball s*.16 seg 14/coarse floret color rgb(.35,.42,.03)
 
-// The disc of a sunflower: florets open and yellow outside, buds in the
-// middle. `far` is its radius.
+// The disc of a sunflower: tight green buds in the middle, a dark ring where
+// stamens emerge, and standing golden-orange open florets around the rim.
+// `far` is its radius.
 mat sunheart far=8 : floret color=rgb(.080,.036,.012)
-  c = cells(p*3.4)
-  out = 1.95-uv.y/far
-  color = mix(rgb(.17,.16,.035),color,smooth(.30,.50,out))
-  color = mix(color,rgb(.62,.30,.012),smooth(.5,.2,c)*smooth(.45,.85,out))*mix(.45,1.15,smooth(.6,.1,c))
-  bump = .16*smooth(.6,0,c)
+  part = fract(uv.x)
+  who = hash(floor(uv.x)+id*31)
+  rad = clamp(len(p.x,p.z)/far,0,1)
+  h = uv.y
+  // Receptacle floor and deep crevices between florets.
+  floorc = rgb(.022,.010,.002)
+  // Tight closed buds: olive-green at the centre, warm ochre-amber outward, darker bract edge near opening ring.
+  budmid = mix(rgb(.26,.22,.008),rgb(.68,.24,.005),smooth(.06,.45,rad))
+  budtip = mix(budmid,rgb(.42,.15,.004),smooth(.44,.56,rad))*(.76+.46*who)
+  budc = mix(floorc,budtip,smooth(.16,.76,h))
+  // Open corolla cups: deep mahogany tube interior rising into glowing golden-orange star-lobes.
+  corollatip = mix(rgb(.86,.26,.003),rgb(.98,.44,.004),who*.65+.35*smooth(.70,.98,rad))
+  corollac = mix(rgb(.085,.022,.002),corollatip,smooth(.22,.78,h))
+  // Central anther spires: dark mahogany-black at the transition ring, golden pollen dusted on outer tips.
+  pollen = smooth(.68,.86,rad)*smooth(.64,.94,h)
+  antherc = mix(rgb(.040,.010,.002),rgb(.96,.44,.004),pollen*(.60+.40*who))
+  // Coarse fallback disc for distant flowers: matches the mean colours of the 3D zones.
+  cc = cells(p*4.8)
+  farbud = mix(rgb(.24,.18,.008),rgb(.40,.18,.006),smooth(.12,.48,h))
+  fardark = mix(farbud,rgb(.26,.10,.004),smooth(.46,.56,h)*smooth(.68,.56,h))
+  faropen = mix(fardark,rgb(.60,.22,.005),smooth(.58,.72,h))*mix(.48,1.24,smooth(.55,.12,cc))
+  c3d = if(part<.14,floorc,if(part<.40,budc,if(part<.70,corollac,antherc)))
+  color = if(part>.90,faropen,c3d)
+  through = if(part>.40&part<.70,.16*smooth(.50,.92,h),0)
+  bump = if(part>.90,.14*smooth(.6,0,cc),.018*sfbm(p*22,2))
+  rough = .75
+  spec = .14
+  sheen = .10
 
 // A sunflower, as tall as a man; its head hangs a little.
 def sunflower h=150..190 r=7..9 cut=0 crowd=1 coarse=1 kinds=6 : petal color rgb(.82,.42,.004) foot rgb(.70,.28,.004) deep .3 veins .14
@@ -340,8 +364,8 @@ def sunflower h=150..190 r=7..9 cut=0 crowd=1 coarse=1 kinds=6 : petal color rgb
     leaf long*(.15..0.2) long*.15 widest .32 tip .85 teeth 9 stalk long*.06 droop 60 fold .1 wave .10 seg max(3,14/coarse) at 0,low+(long-low)*.16*i,0 turn i*137 stalkleaf
   head = group at 0,long,0 turn if(cut>0,0..360,-20..20) tilt 40..80,0,0
     bloom 34 s*.95 width s*.33 ring 17 inner .94 widest .45 tip .8 core s*.86 open 84 closed 76 curl 10 lip 14 cup 22 wave .08 seg max(2,14/coarse) seed 0..99999 at 0,.2*s,0
-    lathe 0,-.1*s s*.93,-.02*s s*.88,s*.09 s*.62,s*.15 s*.3,s*.11 0,s*.08 smooth seg max(6,48/coarse) sunheart far s at 0,.2*s,0
-    ball s*.5 seg max(5,16/coarse) greenstem scale 1,.42,1 at 0,-.2*s,0
+    florets 2400 s*.94 dome s*.12 dent s*.085 tall s*.092 open .56 flare .85 lean 28 coarse coarse seed 0..99999 sunheart far s*.94 at 0,.14*s,0
+    ball s*.52 seg max(5,16/coarse) greenstem scale 1,.30,1 at 0,-.20*s,0
     if coarse<6
       bloom 26 s*.55 width s*.36 ring 13 widest .3 tip .9 core s*.8 open 96 closed 90 curl 20 seg max(2,6/coarse) seed 0..99999 stalkleaf at 0,.14*s,0
 
