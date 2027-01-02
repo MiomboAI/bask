@@ -2,7 +2,8 @@
 
 use super::{stand, twice_area, Taken};
 use crate::group::Solid;
-use em_base::{hash, par, v3, Aabb, Xf, V3};
+use em_base::simd::Ix8;
+use em_base::{hash, par, v3, Aabb, Fx8, V3x8, Xf, V3};
 use em_field::Program;
 use em_geo::{Bvh8, Mesh, Ray, Shape};
 use std::f32::consts::TAU;
@@ -13,7 +14,7 @@ const LINES: u32 = 48;
 const ROUNDS: u32 = 50;
 const TOTAL_LINES: u32 = LINES * ROUNDS;
 const GRAZES: f32 = 0.5;
-const GRID: usize = 24;
+const GRID: usize = 32;
 
 /// Active subset of a solid where `where(p)` can be positive.
 struct Active {
@@ -22,6 +23,8 @@ struct Active {
     far2: f32,
     bvh: Bvh8,
     boxes: Vec<Aabb>,
+    /// Compact BVH of only triangles overlapping active cells (when < 25% of mesh).
+    sub: Option<(Shape, Vec<u32>)>,
 }
 
 enum Region {
@@ -66,7 +69,12 @@ impl SolidPrep {
         } else {
             Region::All
         };
-        if !matches!(region, Region::Empty) {
+        let needs_full = match &region {
+            Region::All => true,
+            Region::Some(act) => act.sub.is_none(),
+            Region::Empty => false,
+        };
+        if needs_full {
             // Warm the shape's BVH with all threads before entering per-worker loops.
             let mut probe = Ray { o: middle, d: V3::Y, tmin: 0.0, tmax: 0.0 };
             let _ = shape.hit(&mut probe, 0.0);
@@ -149,8 +157,69 @@ fn build_region(mesh: &Mesh, b: &Aabb, xf: &Xf, middle: V3, far: f32, prog: &Pro
     let aabb = boxes.iter().fold(Aabb::EMPTY, |a, b| a.union(b));
     let delta = aabb.center() - middle;
     let act_far = 0.5 * aabb.size().len() + 1e-4;
+    let sub = if boxes.len() * 4 < cells.len() { build_sub_mesh(mesh, b, inv, &aabb, &boxes, middle) } else { None };
     let bvh = Bvh8::build(&boxes, 1, |leaf| leaf[0]);
-    Region::Some(Active { aabb, delta, far2: act_far * act_far, bvh, boxes })
+    Region::Some(Active { aabb, delta, far2: act_far * act_far, bvh, boxes, sub })
+}
+
+/// Build a compact `Shape` containing every triangle overlapping any padded active cell.
+fn build_sub_mesh(mesh: &Mesh, b: &Aabb, inv: V3, aabb: &Aabb, boxes: &[Aabb], middle: V3) -> Option<(Shape, Vec<u32>)> {
+    let last = (GRID - 1) as f32;
+    let mut active_slot = vec![false; GRID * GRID * GRID];
+    let range = |lo: V3, hi: V3| {
+        let ax = |k: usize| {
+            let a = ((lo[k] - b.lo[k]) * inv[k]).clamp(0.0, last) as usize;
+            let c = ((hi[k] - b.lo[k]) * inv[k]).clamp(0.0, last) as usize;
+            a..=c
+        };
+        (ax(0), ax(1), ax(2))
+    };
+    for ab in boxes {
+        let (rx, ry, rz) = range(ab.lo, ab.hi);
+        for iz in rz {
+            for iy in ry.clone() {
+                active_slot[(iz * GRID + iy) * GRID + *rx.start()..=(iz * GRID + iy) * GRID + *rx.end()].fill(true);
+            }
+        }
+    }
+    let mut orig_tri: Vec<u32> = Vec::new();
+    for (t, &[ia, ib, ic]) in mesh.tri.iter().enumerate() {
+        let (va, vb, vc) = (mesh.p[ia as usize], mesh.p[ib as usize], mesh.p[ic as usize]);
+        let (tlo, thi) = (va.min(vb).min(vc), va.max(vb).max(vc));
+        if thi.x < aabb.lo.x || tlo.x > aabb.hi.x || thi.y < aabb.lo.y || tlo.y > aabb.hi.y || thi.z < aabb.lo.z || tlo.z > aabb.hi.z {
+            continue;
+        }
+        let (rx, ry, rz) = range(tlo, thi);
+        'cells: for iz in rz {
+            for iy in ry.clone() {
+                let row = (iz * GRID + iy) * GRID;
+                if active_slot[row + *rx.start()..=row + *rx.end()].iter().any(|&v| v) {
+                    orig_tri.push(t as u32);
+                    break 'cells;
+                }
+            }
+        }
+    }
+    if orig_tri.is_empty() || orig_tri.len() * 4 >= mesh.tri.len() {
+        return None;
+    }
+    let (mut vmap, mut p, mut tri) = (vec![u32::MAX; mesh.p.len()], Vec::new(), Vec::with_capacity(orig_tri.len()));
+    for &t in &orig_tri {
+        let mut remap = |idx: u32| {
+            let v = &mut vmap[idx as usize];
+            if *v == u32::MAX {
+                *v = p.len() as u32;
+                p.push(mesh.p[idx as usize]);
+            }
+            *v
+        };
+        let [ia, ib, ic] = mesh.tri[t as usize];
+        tri.push([remap(ia), remap(ib), remap(ic)]);
+    }
+    let shape = Shape::new(Mesh { p, tri, ..Mesh::default() });
+    let mut probe = Ray { o: middle, d: V3::Y, tmin: 0.0, tmax: 0.0 };
+    let _ = shape.hit(&mut probe, 0.0);
+    Some((shape, orig_tri))
 }
 
 #[inline(always)]
@@ -182,16 +251,48 @@ fn normal_at(m: &Mesh, inv_xf: &Xf, t: usize, u: f32, v: f32) -> V3 {
     inv_xf.normal_by_inverse(m.n[a] * (1.0 - u - v) + m.n[b] * u + m.n[c] * v).norm()
 }
 
+/// Conservative 8-wide SIMD pre-filter for lines `line..line+8` against a single solid.
+/// Returns a bitmask of lanes that may pass `solid.line(..)`; each set lane is then
+/// evaluated in exact scalar arithmetic so no ULP can ever differ.
 #[inline(always)]
-fn trace_line(
-    solids: &[SolidPrep],
-    single: Option<usize>,
-    copy_hash: u32,
-    i: u32,
-    line: u32,
-    hits: &mut Vec<HitRec>,
-    pts: &mut Vec<V3>,
-) {
+fn line_mask8(solid: &SolidPrep, copy_hash: u32, line: u32) -> u32 {
+    let lines = Ix8::splat(line as i32) + Ix8::from_array([0, 1, 2, 3, 4, 5, 6, 7]);
+    let h_line = hash::mix8(
+        Ix8::splat(copy_hash as i32)
+            ^ (lines * Ix8::splat(0x9e37_79b9u32 as i32) + Ix8::splat(0x7f4a_7c15)),
+    );
+    let u0 = hash::unit8(hash::combine8(h_line, 0));
+    let u1 = hash::unit8(hash::combine8(h_line, 1));
+    let u2 = hash::unit8(hash::combine8(h_line, 2));
+    let u3 = hash::unit8(hash::combine8(h_line, 3));
+    let y = u0 * 2.0 - Fx8::one();
+    let (sa, ca) = (u1 * TAU).sin_cos();
+    let flat = (Fx8::one() - y * y).max(Fx8::zero()).sqrt();
+    let d = V3x8::new(flat * ca, y, flat * sa);
+    let (side, up) = d.basis();
+    let middle = V3x8::splat(solid.middle);
+    let inv_apart = Fx8::splat(1.0 / solid.apart);
+    let apart = Fx8::splat(solid.apart);
+    let off = |axis: V3x8, u: Fx8| {
+        let past = u - middle.dot(axis) * inv_apart;
+        (past - past.round()) * apart
+    };
+    let (x, z) = (off(side, u2), off(up, u3));
+    let near_z0 = d.z.abs().lt(Fx8::splat(1e-4));
+    let mut m = (x * x + z * z).lt(Fx8::splat(solid.far2 * 1.0005)) | near_z0;
+    if let Region::Some(act) = &solid.region {
+        let half = Fx8::splat(0.499 * solid.apart);
+        let wrap = x.abs().gt(half) | z.abs().gt(half);
+        let delta = V3x8::splat(act.delta);
+        let dx = x - delta.dot(side);
+        let dz = z - delta.dot(up);
+        m = m & ((dx * dx + dz * dz).le(Fx8::splat(act.far2 * 1.005)) | wrap | near_z0);
+    }
+    m.bits()
+}
+
+#[inline(always)]
+fn trace_line(solids: &[SolidPrep], single: Option<usize>, copy_hash: u32, i: u32, line: u32, hits: &mut Vec<HitRec>, pts: &mut Vec<V3>) {
     let h_line = hash::combine(copy_hash, line);
     let k = match single {
         Some(k) => k,
@@ -207,6 +308,7 @@ fn trace_line(
     }
     let Some(mut ray) = solid.line([0, 1, 2, 3].map(|n| hash::unit(hash::combine(h_line, n)))) else { return };
     let (mut end, step) = (ray.tmax, 1e-4 * ray.tmax);
+    let mut sub: Option<&(Shape, Vec<u32>)> = None;
     if let Region::Some(act) = &solid.region {
         let inv_d = v3(1.0 / ray.d.x, 1.0 / ray.d.y, 1.0 / ray.d.z);
         if ray_aabb(&ray, inv_d, &act.aabb).is_none() {
@@ -226,14 +328,45 @@ fn trace_line(
         ray.tmin = lo;
         ray.tmax = hi;
         end = hi;
+        sub = act.sub.as_ref();
     }
-    while let (Some((u, v, t)), _) = solid.shape.hit(&mut ray, 0.0) {
+    let (hit_shape, remap) = match sub {
+        Some((s, r)) => (s, Some(r.as_slice())),
+        None => (&*solid.shape, None),
+    };
+    while let (Some((u, v, raw_t)), _) = hit_shape.hit(&mut ray, 0.0) {
+        let t = remap.map_or(raw_t, |r| r[raw_t as usize]);
         if ray.d.dot(solid.shape.mesh.face_normal(t as usize, 1.0).norm()).abs() > GRAZES {
             let p = pos_at(&solid.shape.mesh, &solid.xf, t as usize, u, v);
             hits.push(HitRec { p, i, line, solid: k as u32, tri: t, u, v });
             pts.push(p);
         }
         (ray.tmin, ray.tmax) = (ray.tmax + step, end);
+    }
+}
+
+#[inline(always)]
+fn trace_range(solids: &[SolidPrep], single: Option<usize>, copy: u32, i: u32, from: u32, to: u32, hits: &mut Vec<HitRec>, pts: &mut Vec<V3>) {
+    if let Some(k) = single {
+        let solid = &solids[k];
+        let mut line = from;
+        while line + 8 <= to {
+            let mut mask = line_mask8(solid, copy, line);
+            while mask != 0 {
+                let l = mask.trailing_zeros();
+                mask &= mask - 1;
+                trace_line(solids, single, copy, i, line + l, hits, pts);
+            }
+            line += 8;
+        }
+        while line < to {
+            trace_line(solids, single, copy, i, line, hits, pts);
+            line += 1;
+        }
+    } else {
+        for line in from..to {
+            trace_line(solids, single, copy, i, line, hits, pts);
+        }
     }
 }
 
@@ -266,9 +399,7 @@ pub(super) fn rooted_in(
             let (mut hits, mut pts) = (Vec::new(), Vec::new());
             for &i in open.iter().skip(k * share).take(share) {
                 let copy = hash::combine(seed_mix, i as u32);
-                for line in round * LINES..(round + 1) * LINES {
-                    trace_line(&solids, single, copy, i as u32, line, &mut hits, &mut pts);
-                }
+                trace_range(&solids, single, copy, i as u32, round * LINES, (round + 1) * LINES, &mut hits, &mut pts);
             }
             let shares = keep(&pts);
             hits.into_iter()
@@ -337,9 +468,7 @@ fn rooted_free(
             for &local in &open {
                 let i = start as u32 + local;
                 let copy = hash::combine(seed_mix, i);
-                for line in from..to {
-                    trace_line(solids, single, copy, i, line, &mut hits, &mut pts);
-                }
+                trace_range(solids, single, copy, i, from, to, &mut hits, &mut pts);
                 if pts.len() >= 2048 {
                     flush(&mut hits, &mut pts, out);
                 }
