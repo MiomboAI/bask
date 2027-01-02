@@ -116,6 +116,58 @@ fn and_so_is_what_they_find_through_a_smear() {
     assert!(shared < plain, "{shared} after {plain}");
 }
 
+/// A bright distant light seen through a flat pane behind a narrow slit fails
+/// `ALONE` in `sparks::share` and must stay at its pixels instead of smearing
+/// via `strays` across the rest of the pane that shares a background normal.
+#[test]
+fn clipped_specular_spark_does_not_smear_across_facet() {
+    let glass = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| m.thin = true);
+    let wall = material(&[(Slot::ColorR, 0.05), (Slot::ColorG, 0.05), (Slot::ColorB, 0.05)], |_| {});
+    let mut pane = shapes::plane(40.0, 40.0);
+    pane.transform(&Xf::rotate(V3::X, 90f32.to_radians()));
+    // Two diffuse baffles leaving a narrow 0.08 cm slit on the left behind the pane,
+    // so every pixel of the pane shares the same item (pane) and guide normal (+Z).
+    let mut left = shapes::plane(40.0, 40.0);
+    left.transform(&(Xf::translate(v3(-22.04, 0.0, -5.0)) * Xf::rotate(V3::X, 90f32.to_radians())));
+    let mut right = shapes::plane(40.0, 40.0);
+    right.transform(&(Xf::translate(v3(18.04, 0.0, -5.0)) * Xf::rotate(V3::X, 90f32.to_radians())));
+    let c = v3(-2.0, 0.0, -80.0);
+    let mut bulb = shapes::sphere(3.0, 24);
+    bulb.transform(&Xf::translate(c));
+    let scene = Scene {
+        items: vec![
+            item(pane, glass, 1),
+            item(left, wall.clone(), 2),
+            item(right, wall.clone(), 3),
+            Item { light: Some(0), ..item(bulb, wall, 4) },
+        ],
+        lights: vec![Light::new(LightShape::Sphere { c, r: 3.0 }, V3::splat(5e6))],
+        env: Env::Uniform(V3::splat(0.1)),
+        camera: Camera {
+            xf: [Xf::look_at(v3(0.0, 0.0, 30.0), V3::ZERO, V3::Y); 2],
+            focal: 95.0,
+            fstop: 4.0,
+            focus: [26.0; 2],
+            ..Camera::default()
+        },
+        ..Scene::default()
+    };
+    let pic = picture(&scene, &mut ShotCache::default(), 16, 1, false);
+    let (mut left_max, mut right_max) = (0.0f32, 0.0f32);
+    for y in 0..H {
+        for x in 0..W {
+            let v = pic[y * W + x];
+            if x >= W * 2 / 3 {
+                right_max = right_max.max(v);
+            } else {
+                left_max = left_max.max(v);
+            }
+        }
+    }
+    assert!(left_max > 100.0, "slit was not seen on the left: {left_max}");
+    assert!(right_max < 1.0, "clipped spark smeared onto dark right side: {right_max}");
+}
+
 /// Mean noise of pictures of 15 paths, for which nothing is shared, and of 16.
 fn noises(scene: &Scene) -> (f32, f32) {
     let mut cache = ShotCache::default();
