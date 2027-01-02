@@ -15,7 +15,7 @@ macro_rules! films {
 const FILMS: &[(&str, &str)] = films![
     "beach" "breakfast" "brook" "calm" "candle" "cliffs" "coffee" "curtain" "deepseekpool" "desk" "dew" "dipper" "dominoes"
     "evening" "flag" "forest" "freighter" "glitter" "goodnight" "honey" "kimipool" "kimisea" "kitchen" "lake" "lamps" "lastlight" "latte" "mirrors" "mountainlake" "nanoseconds" "number27"
-    "ocean" "orrery" "parts" "pines" "plates" "pool" "qwenpool" "rain" "splash" "sunset" "sunshower" "sushi" "tablecloth" "waterfall" "whisky"
+    "ocean" "orrery" "parts" "pines" "plates" "pool" "qwenpool" "rain" "splash" "sunflowers" "sunset" "sunshower" "sushi" "tablecloth" "waterfall" "whisky"
     "window"
 ];
 

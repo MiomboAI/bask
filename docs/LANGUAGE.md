@@ -95,10 +95,10 @@ themselves: `tree birch|pine|fir|palm 12m` (`crowd .6`: with a narrower crown, e
 the palm), `bush fern tuft tallgrass reed litter` (`tree bare`, `bush bare` in winter),
 `trunk` (a tall pine, bare below), `rock 30 mossy .5` (radius; `granite|basalt|slate|limestone|sandstone`) and `stones`; flowers
 `daisy poppy tulip rose cornflower buttercup sunflower` in any colour, with a `head`
-to look at (`close on f.head`); `tuft h 18 beads` has dew along its blades.
-`sow tuft every 6 where EXPR(p) to 50m` covers land with copies of anything
-(`vary .6` for old and young, `sway 0` out of the wind), fine near the lens and
-coarse far away.
+to look at (`close on f.head`); `sunflower stage .1` is a bud, `stage 1` ripe; `tuft
+h 18 beads` has dew along its blades. `sow tuft every 6 where EXPR(p) to 50m` covers
+land with copies of anything (`vary .6` for old and young, `face 0` all turned one
+way, `sway 0` out of the wind), fine near the lens and coarse far away.
 **Air** `wind fresh left` or in m/s. `snowfall rainfall leaffall motes fireflies`
 fill the air around the camera (`thick 2`: twice as many); `fall ball .4 gold
 every 40 speed 90` does so with anything: cm between neighbours and cm/s, optional
@@ -217,8 +217,8 @@ dark on what is pale. Written between shots one lies over the next, or `on black
 
 ## sound
 
-`sound` plays `rain sea wind fire stream birds crickets room cafe city clock steps
-pour thunder drip splash clink page cloth bell`: `sound clink glass 1.2s 3s`, `sound
+`sound` plays `rain sea wind fire stream birds lark crickets bees room cafe city clock
+steps pour thunder drip splash clink page cloth bell`: `sound clink glass 1.2s 3s`, `sound
 pour 1..3s`, `sound drip every .8s`; a number is dB, plus `soft loud near far left
 right muffled`. Written inside a thing or `def` it comes from there. Wind, the sea or a
 room is heard by itself until a sound of weather or place is named: `sound birds` and

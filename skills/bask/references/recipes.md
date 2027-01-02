@@ -2,7 +2,7 @@
 
 Take the nearest and change it. Say little: what is left out gets a sensible default.
 
-`em words` lists every thing, material, place and light, `em words mug oak` says what these take. `em example` lists finished films, `em example sunset` prints one. Sharp raindrops before soft flowers in the wind are `em example sunshower`.
+`em words` lists every thing, material, place and light, `em words mug oak` says what these take. `em example` lists finished films, `em example sunset` prints one. Sharp raindrops before soft flowers in the wind are `em example sunshower`, a field that faces one way `em example sunflowers`.
 
 A thing of your own, in a studio:
 
