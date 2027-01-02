@@ -91,6 +91,8 @@ pub struct Sown {
     sway: Option<f32>,
     /// How much smaller than usual the smallest copies are.
     vary: f32,
+    /// Compass direction all copies face, degrees (None: turned every which way).
+    face: Option<f32>,
     crowds: bool,
     coarsens: bool,
 }
@@ -147,13 +149,17 @@ struct Level {
 }
 
 /// Place of copy `i` within bed `kind`: which copy it is and where it stands.
-fn within(seed: u64, i: usize, n: usize, gap: f32, vary: f32, upright: bool) -> (u64, Xf) {
+fn within(seed: u64, i: usize, n: usize, gap: f32, vary: f32, upright: bool, face: Option<f32>) -> (u64, Xf) {
     let mut r = Dice(hash::combine64(seed, i as u64));
     let at = |k: usize, j: f32| (k as f32 + j - n as f32 * 0.5) * gap;
     let (x, z) = (at(i % n, r.f()), at(i / n, r.f()));
     let size = 1.0 - vary + (vary + vary.min(0.2)) * r.f();
     let lean = if upright { 0.0 } else { 0.12 * (r.f() - 0.5) };
-    let turn = Xf::rotate(V3::Y, r.f() * std::f32::consts::TAU) * Xf::rotate(V3::X, lean);
+    let yaw = match face {
+        Some(deg) => (deg + (r.f() - 0.5) * 20.0).to_radians(),
+        None => r.f() * std::f32::consts::TAU,
+    };
+    let turn = Xf::rotate(V3::Y, yaw) * Xf::rotate(V3::X, lean);
     (r.next(), Xf::translate(v3(x, 0.0, z)) * turn * Xf::scale(V3::splat(size)))
 }
 
@@ -174,13 +180,13 @@ impl Level {
     }
 
     /// A bed full of `copies`, fused into one shape before coarsening.
-    fn fuse_bed(&self, copies: &[Rc<Group>], seed: u64, (half, kind): (usize, usize), vary: f32, upright: bool) -> Group {
+    fn fuse_bed(&self, copies: &[Rc<Group>], seed: u64, (half, kind): (usize, usize), vary: f32, upright: bool, face: Option<f32>) -> Group {
         let (key, n) = (hash::combine64(seed, self.bed(half, kind) as u64), self.n >> half);
         let count = n * n;
         let per = copies.first().map_or(1, |c| c.pieces.len());
         let mut g = Group { pieces: Vec::with_capacity(count * per), ..Group::default() };
         for i in 0..count {
-            let (which, m) = within(key, i, n, self.gap, vary, upright);
+            let (which, m) = within(key, i, n, self.gap, vary, upright, face);
             let mut one = (*copies[which as usize % copies.len()]).clone();
             one.transform(&m);
             g.append(&one, i as u64);
@@ -275,7 +281,7 @@ fn power_below(x: f32) -> usize {
 impl Builder<'_> {
     /// `sow NAME [settings of it] every 6 where EXPR`.
     pub(super) fn sow(&mut self, c: &Cmd, at: Span, names: &Names) -> Result<(Sown, Place)> {
-        let own = [("every", Want::Named), ("where", Want::Field), ("to", Want::Named), ("sway", Want::Named), ("vary", Want::Named)];
+        let own = [("every", Want::Named), ("where", Want::Field), ("to", Want::Named), ("sway", Want::Named), ("vary", Want::Named), ("face", Want::Named)];
         let (thing, got) = self.thing(c, &own, at, names)?;
         let num = |n: &str| got.vals.get(n).and_then(|v| v.num());
         let Some(every) = num("every").filter(|v| *v > 0.0) else { return err(at, "sow needs a spacing: every 6") };
@@ -289,6 +295,7 @@ impl Builder<'_> {
             far: num("to"),
             sway: num("sway"),
             vary: num("vary").unwrap_or(0.2).clamp(0.0, 0.95),
+            face: num("face"),
             crowds: self.knows(&thing, CROWD),
             coarsens: self.knows(&thing, COARSE),
             thing,
@@ -476,28 +483,29 @@ impl Builder<'_> {
         for l in 0..=max_reached {
             let gap = s.every * crowd(l as u32);
             let cell = cell0 * (l as f32).exp2();
-            let (n, beds) = if let Some((one, coarse)) = &ones[l] {
+            let (n, beds, lv_tris) = if let Some((one, coarse)) = &ones[l] {
                 let tri_count: usize = one.pieces.iter().map(|p| p.shape.mesh.tri.len()).sum();
                 let tris = tri_count as f32 / (coarse * coarse);
                 let most = power_below((BED / tris.max(1.0)).sqrt()).min(WIDEST);
                 let n = most.min((cell / gap + 0.5) as usize);
                 let beds = (cell / (gap * n as f32) + 0.5) as usize;
-                (n, beds)
+                (n, beds, tri_count as f32)
             } else {
                 let n = fixed_n[l].expect("unreached skipped level has fixed halvings");
-                (n, 0)
+                (n, 0, count)
             };
-            let lv = Level { gap, n, beds, kinds: if count > HEAVY { KINDS / 2 } else { KINDS }, first: kinds };
+            let lv = Level { gap, n, beds, kinds: if lv_tris > HEAVY && l == 0 && s.face.is_none() { KINDS / 2 } else { KINDS }, first: kinds };
             kinds = lv.bed(lv.halvings(), 0);
             levels.push(lv);
         }
 
         let upright = tall > 100.0;
-        // What is tall and has springs bends, everything else leans as a whole.
+        // What is tall and has springs bends, everything else leans as a whole
+        // unless `sway` explicitly asks for whole-stem sway as well.
         let bends = first.gives();
         let sway = match s.sway {
-            _ if bends && upright => 0.0,
             Some(k) => k,
+            None if bends && upright => 0.0,
             None => if upright { (100.0f32 / tall).powi(2) } else { 1.0 },
         };
         // Nobody films from inside a tree: tall things keep off the lens.
@@ -510,6 +518,7 @@ impl Builder<'_> {
             upright,
             every: s.every,
             vary: s.vary,
+            face: s.face,
             keep: s.keep.as_ref(),
             // Nothing grows in water, but stones, which no wind moves, lie
             // there too.
@@ -548,7 +557,7 @@ impl Builder<'_> {
             let copies = &beds[lv.first..][..lv.kinds];
             for bed in mixed {
                 bed_slots.push(lv.bed(bed.0, bed.1));
-                bed_fused.push((lv.fuse_bed(copies, seed, bed, s.vary, upright), coarse));
+                bed_fused.push((lv.fuse_bed(copies, seed, bed, s.vary, upright, s.face), coarse));
             }
         }
         let todo: Vec<(&Group, f32)> = bed_fused.iter().map(|(g, c)| (g, *c)).collect();

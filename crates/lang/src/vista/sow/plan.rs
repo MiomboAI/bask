@@ -15,6 +15,7 @@ pub(super) struct Plan<'a> {
     pub(super) upright: bool,
     pub(super) every: f32,
     pub(super) vary: f32,
+    pub(super) face: Option<f32>,
     pub(super) keep: Option<&'a Program>,
     /// Nothing grows deeper in water than this.
     pub(super) wades: f32,
@@ -356,7 +357,7 @@ impl Plan<'_> {
                     if whole {
                         let (roll, chance) = (dice.f(), share0 * fade);
                         if roll < chance {
-                            let quarter = (dice.next() % 4) as f32 * std::f32::consts::FRAC_PI_2;
+                            let quarter = if self.face.is_some() { 0.0 } else { (dice.next() % 4) as f32 * std::f32::consts::FRAC_PI_2 };
                             pending.push(Pending::Bed {
                                 bed: lv.bed(q.half, dice.next() as usize % BEDS),
                                 own: Xf::rotate(V3::Y, quarter),
@@ -376,7 +377,7 @@ impl Plan<'_> {
                 out.left.extend([(-r, -r), (r, -r), (-r, r), (r, r)].map(|(a, b)| Square { x: q.x + a, z: q.z + b, half: q.half + 1, ..*q }));
                 continue;
             }
-            let (which, m) = within(id, 0, 1, lv.gap, self.vary, self.upright);
+            let (which, m) = within(id, 0, 1, lv.gap, self.vary, self.upright, self.face);
             let (x, z) = (q.x + m.o.x, q.z + m.o.z);
             let roll = dice.f();
             if self.in_the_lens(x, z, 0.0) || self.is_blocked(x, z, 0.3 * lv.gap.min(self.tall)) {
@@ -492,5 +493,56 @@ mod tests {
         };
         assert!(same(""));
         assert!(!same(" crowd=1"));
+    }
+
+    /// `sow ... face <deg>` turns every copy within a narrow band of that
+    /// compass heading and keeps fused beds aligned instead of rotating them
+    /// by random quarter turns.
+    #[test]
+    fn face_aligns_sown_copies_and_explicit_sway_applies() {
+        let film = Film::compile(
+            r#"
+            def flag
+              box 4,140,40 at 0,70,20
+            land
+            wind 4 left
+            sow flag every 180 to 24m face 30 sway .7
+            shot 2s 50mm from 0,160,600 on 0,120,-400
+            "#,
+        )
+        .unwrap();
+        let mut stage = film.stage(0, Cache::default()).unwrap();
+        let s0 = stage.scene(0).unwrap();
+        let s1 = stage.scene(12).unwrap();
+        let target = 30.0f32.to_radians();
+        let mut faces_checked = 0;
+        let mut moved = false;
+        for (a, b) in s0.items.iter().zip(&s1.items) {
+            if a.shape.bounds().size().x > 10_000.0 {
+                continue;
+            }
+            let xf = a.xf[0];
+            let m = &a.shape.mesh;
+            for t in 0..m.tri.len() {
+                let n = m.face_normal(t, 0.0);
+                // Only the wide +/-X side walls of the 4x140x40 slab (2 * area ~ 5600).
+                if n.y.abs() > 10.0 || n.len() < 2000.0 {
+                    continue;
+                }
+                let wn = (xf.x * n.x + xf.y * n.y + xf.z * n.z).norm();
+                // Rotating local +X by yaw around +Y gives (cos(yaw), 0, -sin(yaw)).
+                let mut diff = ((-wn.z).atan2(wn.x) - target).abs() % std::f32::consts::PI;
+                if diff > std::f32::consts::FRAC_PI_2 {
+                    diff = std::f32::consts::PI - diff;
+                }
+                assert!(diff < 12.0f32.to_radians(), "face yaw diff={} deg", diff.to_degrees());
+                faces_checked += 1;
+            }
+            if (a.xf[0].y - b.xf[0].y).len() > 1e-3 {
+                moved = true;
+            }
+        }
+        assert!(faces_checked >= 10, "faces_checked={faces_checked}");
+        assert!(moved, "explicit sway should bend tall sown copies in wind");
     }
 }

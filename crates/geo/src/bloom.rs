@@ -177,7 +177,7 @@ impl Bloom {
         // Folds and furrows want enough strips across the width to hold their grooves.
         let square = if self.crumple > 0.0 { (self.width / self.length).max(1.0) * 1.4 } else { 1.0 };
         let ribs = ((self.seg as f32 * square * 2.0 / 3.0) as usize).clamp(2, 48) as u32;
-        let ribs = if self.furrow > 0.0 { ribs.max(((self.seg as f32 * 0.9) as u32).clamp(4, 16)) } else { ribs };
+        let ribs = if self.furrow > 0.0 { ribs.max(((self.seg as f32 * 0.9) as u32).clamp(2, 16)) } else { ribs };
         // A channel has its bottom in the middle.
         let ribs = if self.fold == 0.0 && self.furrow == 0.0 { ribs } else { ribs + ribs % 2 };
         let folds = Folds::new(self.seed ^ m.p.len() as u32);

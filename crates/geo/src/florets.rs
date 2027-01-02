@@ -154,7 +154,7 @@ impl Florets {
             } else {
                 // Open standing tubular floret with broad flared star-lobes and central anther column.
                 self.open_corolla(&mut m, &mut rng, foot, axis, e1, e2, cell, h, open_t, sides, orient, u, who);
-                if fine {
+                if c < 2.5 {
                     self.anther_spire(&mut m, &mut rng, foot, axis, e1, e2, cell, h, open_t, orient, u, who);
                 }
             }
@@ -164,11 +164,12 @@ impl Florets {
 
     /// Continuous receptacle floor underneath florets, or the coarse LOD disc itself.
     fn base_disc(&self, m: &mut Mesh, r: f32, coarse: f32, coarse_only: bool) {
-        let seg = ((40.0 / coarse).round() as usize).clamp(10, 40);
-        let rings: &[f32] = if coarse_only {
-            &[0.14, 0.30, 0.46, 0.56, 0.66, 0.80, 0.93, 1.01]
+        let (seg, rings): (usize, &[f32]) = if coarse_only && coarse >= 7.0 {
+            (8, &[0.55, 1.01])
+        } else if coarse_only {
+            (12, &[0.32, 0.56, 0.80, 1.01])
         } else {
-            &[0.25, 0.55, 0.82, 1.01]
+            (((40.0 / coarse).round() as usize).clamp(10, 40), &[0.25, 0.55, 0.82, 1.01])
         };
         let part = if coarse_only { 4 } else { 0 };
         let y_of = |u: f32| if coarse_only { self.crown_y(u) } else { self.surface_y(u) - 0.10 * self.tall };
@@ -435,10 +436,14 @@ mod tests {
         let fine = SUNFLOWER_DISC.mesh();
         let mid = Florets { coarse: 2.0, ..SUNFLOWER_DISC }.mesh();
         let far = Florets { coarse: 4.0, ..SUNFLOWER_DISC }.mesh();
+        let horizon = Florets { coarse: 8.0, ..SUNFLOWER_DISC }.mesh();
         assert!(mid.tri.len() * 4 < fine.tri.len(), "mid={} fine={}", mid.tri.len(), fine.tri.len());
-        assert!(far.tri.len() < 300, "far={}", far.tri.len());
+        assert!(far.tri.len() < 120, "far={}", far.tri.len());
+        assert!(horizon.tri.len() < 40, "horizon={}", horizon.tri.len());
         assert!((far.bounds().size().x - fine.bounds().size().x).abs() < 1.5);
+        assert!((horizon.bounds().size().x - fine.bounds().size().x).abs() < 2.0);
         assert!(far.uv.iter().all(|u| u[0].floor() as u32 == 4));
+        assert!(horizon.uv.iter().all(|u| u[0].floor() as u32 == 4));
     }
 
     #[test]

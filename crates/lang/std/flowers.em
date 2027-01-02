@@ -324,11 +324,13 @@ def buttercup h=22..36 r=1.15 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.
 
 // The disc of a sunflower: tight green buds in the middle, a dark ring where
 // stamens emerge, and standing golden-orange open florets around the rim.
-mat sunheart : floret color=rgb(.080,.036,.012)
+// `ripe` (0..1) darkens mature open florets toward deep mahogany as pollen sheds.
+mat sunheart ripe=.58 : floret color=rgb(.080,.036,.012)
   part = floor(uv.x)
   rad = fract(uv.x)
   who = hash(floor(uv.y)+id*31)
   h = fract(uv.y)
+  age = smooth(.58,.96,ripe)
   // Receptacle floor and narrow cracks between pressed buds.
   floorc = rgb(.036,.018,.004)
   // Tight closed buds: fuzzy olive-green tangle at the very centre, flat angular ochre buds outward,
@@ -337,21 +339,25 @@ mat sunheart : floret color=rgb(.080,.036,.012)
   budinner = mix(rgb(.60,.56,.014),rgb(.58,.26,.006),smooth(.10,.36,r_mix))
   budmid = mix(budinner,rgb(.60,.22,.005),smooth(.30,.50,r_mix))
   budshoulder = mix(budmid,rgb(.46,.16,.004),smooth(.46,.58,r_mix))*(.76+.48*who)
+  budshoulder = mix(budshoulder,rgb(.20,.085,.003)*(.75+.50*who),.72*age)
   // Each closed bud has a darker scaly top cap (`h > .76`) while keeping the central tangle luminous olive.
   darktop = mix(budshoulder*.38,rgb(.15,.070,.004),.55)
   budcap = mix(budshoulder,mix(budshoulder*.90,darktop,smooth(.16,.28,rad)),smooth(.74,.96,h))
   budc = mix(floorc,budcap,smooth(.06,.46,h))
-  // Open corolla cups: deep mahogany tube interior rising into glowing tangerine-gold star-lobes.
+  // Open corolla cups: deep mahogany tube interior rising into glowing tangerine-gold star-lobes,
+  // deepening to rich chocolate-mahogany in older flowers.
   corollatip = mix(rgb(.96,.33,.003),rgb(1.0,.48,.004),who*.65+.35*smooth(.70,.98,rad))
+  corollatip = mix(corollatip,rgb(.28,.090,.002)*(.75+.50*who),.74*age*smooth(.92,.62,rad))
   corollac = mix(rgb(.085,.022,.002),corollatip,smooth(.18,.74,h))
   // Central anther spires: dark mahogany-black at the transition ring, warm golden pollen dusted on outer tips.
-  pollen = smooth(.64,.82,rad)*smooth(.56,.90,h)
+  pollen = smooth(.64,.82,rad)*smooth(.56,.90,h)*(1-.62*age)
   antherc = mix(rgb(.042,.011,.002),rgb(1.0,.46,.004),pollen*(.60+.40*who))
-  // Coarse fallback disc for distant flowers: matches the mean colours of the 3D zones.
+  // Coarse fallback disc for distant flowers: darkened to match the self-shadowed
+  // crevices of the 3D florets so transitions across LOD bands stay seamless.
   cc = cells(p*4.8)
-  farbud = mix(rgb(.26,.24,.009),rgb(.44,.22,.006),smooth(.12,.48,rad))
-  fardark = mix(farbud,rgb(.28,.11,.004),smooth(.46,.56,rad)*smooth(.68,.56,rad))
-  faropen = mix(fardark,rgb(.64,.24,.005),smooth(.58,.72,rad))*mix(.48,1.24,smooth(.55,.12,cc))
+  farbud = mix(rgb(.095,.075,.004),rgb(.14,.055,.002),smooth(.12,.48,rad))
+  fardark = mix(farbud,rgb(.052,.018,.0012),smooth(.38,.56,rad)*smooth(.78,.56,rad))
+  faropen = mix(fardark,rgb(.20,.068,.002),smooth(.60,.78,rad))*mix(.56,1.22,smooth(.55,.12,cc))*(1-.35*age)
   c3d = if(part<.5,floorc,if(part<1.5,budc,if(part<2.5,corollac,antherc)))
   color = if(part>3.5,faropen,c3d)
   through = if(part>1.5&part<2.5,.18*smooth(.45,.90,h),if(part>.5&part<1.5,.28*smooth(.26,.12,rad),0))
@@ -410,9 +416,9 @@ mat sunbract : stalkleaf color=rgb(.135,.195,.036)
   sheen = .26
   through = .24
 
-// Large rough heart-shaped sunflower leaves: dusty olive-sage green with three-nerved
-// radiating veins and a quilted matte surface.
-mat sunleaf : stalkleaf color=rgb(.095,.148,.034)
+// Large rough heart-shaped sunflower leaves: warm yellow-green olive with three-nerved
+// radiating veins and a quilted surface that glows warmly in evening backlight.
+mat sunleaf : stalkleaf color=rgb(.140,.186,.034)
   side = abs(fract(uv.x)-.5)
   mid = smooth(.038,.008,side)
   // Three-nerved palmate main veins plus branching lateral ribs.
@@ -420,12 +426,12 @@ mat sunleaf : stalkleaf color=rgb(.095,.148,.034)
   palm = smooth(.045,.01,abs(side-uv.y*.58))*smooth(.75,.05,uv.y)
   vein = max(mid,max(.7*palm,.55*lat))
   quilt = smooth(.15,.75,cells(uv*22))
-  color = color*(.82+.32*vein+.18*sfbm(uv*7,3)-.12*(1-quilt))
+  color = color*(.84+.28*vein+.16*sfbm(uv*7,3)-.12*(1-quilt))
   bump = .014*vein-.012*(1-quilt)
   rough = .64
-  spec = .16
-  sheen = .20
-  through = .32
+  spec = .15
+  sheen = .16
+  through = .46
 
 // A sunflower, as tall as a man; its heavy head nods forward on a thick hairy stem
 // wrapped in large rough heart-shaped leaves. `stage` runs from a young head (0) to
@@ -442,24 +448,40 @@ def sunflower h=150..190 r=7..9 stage=.42..0.72 cut=0 crowd=1 coarse=1 kinds=12 
   st = max(cut,long*.02)
   if coarse<2
     tube 0,-.4,0,sr*1.22 0,st,0,sr*1.15 bow*a,st+(long-st)*.38,bow*b,sr*1.04 bow*.7*c,st+(long-st)*.76,bow*.5*b,sr*.94 0,long*.97,0,sr*.92 0,long,s*.16,sr*1.02 seg 12 sunstem
-    bristles 0,st,0,sr*1.15 bow*a,st+(long-st)*.38,bow*b,sr*1.04 bow*.7*c,st+(long-st)*.76,bow*.5*b,sr*.94 0,long*.97,0,sr*.92 0,long,s*.16,sr*1.02 count long*26 long .82 width .048 seed 0..99999 stemhair
+    bristles 0,st,0,sr*1.15 bow*a,st+(long-st)*.38,bow*b,sr*1.04 bow*.7*c,st+(long-st)*.76,bow*.5*b,sr*.94 0,long*.97,0,sr*.92 0,long,s*.16,sr*1.02 count long*10 long .82 width .048 seed 0..99999 stemhair
     // Extra-dense stiff silvery-white hairs along the upper neck below the flower head.
-    bristles bow*.7*c,st+(long-st)*.68,bow*.5*b,sr*.96 0,long*.97,0,sr*.94 0,long,s*.16,sr*1.02 count 3800 long .90 width .046 seed 0..99999 stemhair
+    bristles bow*.7*c,st+(long-st)*.68,bow*.5*b,sr*.96 0,long*.97,0,sr*.94 0,long,s*.16,sr*1.02 count 2800 long .90 width .046 seed 0..99999 stemhair
   else
     tube 0,0,0,sr*1.2 bow*a,st+(long-st)*.45,bow*b,sr 0,long,0,sr straight seg 3 sunstem
-  leaves = if(cut>0,3,max(4,floor(10/max(1,coarse*.55))))
+  leaves = if(cut>0,3,if(coarse<2,10,max(2,floor(10/max(1,coarse*.8)))))
+  lwide = if(coarse<2,1,min(1.65,sqrt(10/leaves)))
   for i leaves
     frac = i/max(1,leaves-1)
-    span = (1.12-.48*frac)*long*(.17..0.23)*crowd
-    leaf span span*(.78..0.92) widest .27 tip .72 teeth 15 heart .85 stalk span*(.35..0.52) droop 56..82 fold .16 wave .14 seg max(3,12/coarse) seed 0..99999 at 0,low+(long*.85-low)*frac,0 turn i*137.5+(-22..22) sunleaf
+    span = (1.14-.46*frac)*long*(.19..0.25)*crowd*lwide
+    leaf span span*(.80..0.94) widest .27 tip .72 teeth 15 heart .85 stalk span*(.35..0.52)/lwide droop 54..80 fold .16 wave .14 seg max(2,12/coarse) seed 0..99999 at 0,low+(long*.88-low)*frac,0 turn i*137.5+(-22..22) sunleaf
   rays = floor(34..54)
+  few = if(coarse<1.5,rays,max(8,floor(rays/max(1,coarse*.85))))
+  pwide = if(coarse<1.5,1,min(1.95,sqrt(rays/few)))
   open_at = clamp(.82-.45*stage,.28,.88)
-  head = group at 0,long,s*.16 turn if(cut>0,0..360,-22..22) tilt 64..96,0,0
-    bloom max(16,floor(rays/max(1,coarse*.7))) s*1.06 width s*.315 ring max(8,floor(rays/3/max(1,coarse*.7))) inner .94 widest .48 foot .28 tip .44 core s*.90 open 92 closed 76 curl 22 lip 24 cup 22 fold .05 twist 32 wave .13 furrow .145 sweep 16 torn .42 seg max(2,14/coarse) seed 0..99999 at 0,.17*s,0
-    florets 2400 s*.94 dome s*.12 dent s*.064 tall s*.090 open open_at flare .85 lean 28 coarse coarse seed 0..99999 sunheart at 0,.14*s,0
-    ball s*.56 seg max(5,16/coarse) sunstem scale 1,.34,1 at 0,-.28*s,0
-    if coarse<6
-      bloom max(12,floor(32/max(1,coarse*.7))) s*1.04 width s*.46 ring max(6,floor(16/max(1,coarse*.7))) inner .76 widest .30 foot .45 tip .92 core s*.84 open 92 closed 82 curl 18 lip 16 cup 16 loose 14 wave .08 seg max(2,8/coarse) seed 0..99999 sunbract at 0,.06*s,0
+  head = group at 0,long,s*.16 turn if(cut>0,0..360,-14..14) tilt 60..96,0,0
+    if stage<.20
+      // Unopened or barely cracking green bud cupped tight in pointed bracts.
+      if coarse<6
+        bfew = max(10,floor(26/max(1,coarse*.85)))
+        bloom bfew s*.96 width s*.44*min(1.8,sqrt(26/bfew)) ring max(5,floor(bfew/2)) inner .80 widest .34 foot .48 tip .92 core s*.54 open 50 closed 18 curl -52 lip -14 cup 22 wave .08 seg max(2,8/coarse) seed 0..99999 sunbract at 0,.08*s,0
+      else
+        ball s*.62 seg 6 sunbract scale 1,.78,1 at 0,-.10*s,0
+      if stage>.11
+        bloom max(8,floor(22/max(1,coarse*.85))) s*.66 width s*.28 ring max(4,floor(11/max(1,coarse*.85))) inner .88 widest .46 foot .32 tip .52 core s*.44 open 34 closed 18 curl -28 cup 24 seg max(2,8/coarse) seed 0..99999 at 0,.16*s,0
+      if coarse<7
+        ball s*.52 seg max(5,14/coarse) sunstem scale 1,.46,1 at 0,-.28*s,0
+    else
+      bloom few s*1.06 width s*.315*pwide ring if(coarse<1.5,max(8,floor(rays/3)),max(4,floor(few/2.5))) inner .94 widest .48 foot .28 tip .44 core s*.90 open 92 closed 76 curl 22 lip 24 cup 22 fold .05 twist 32 wave .13 furrow .145 sweep 16 torn .42 seg max(2,14/coarse) seed 0..99999 at 0,.17*s,0
+      florets 2400 s*.94 dome s*.12 dent s*.064 tall s*.090 open open_at flare .85 lean 28 coarse coarse seed 0..99999 sunheart ripe stage at 0,.14*s,0
+      if coarse<7
+        ball s*.56 seg max(5,16/coarse) sunstem scale 1,.34,1 at 0,-.28*s,0
+      if coarse<3.5
+        bloom max(12,floor(32/max(1,coarse*.7))) s*1.04 width s*.46 ring max(6,floor(16/max(1,coarse*.7))) inner .76 widest .30 foot .45 tip .92 core s*.84 open 92 closed 82 curl 18 lip 16 cup 16 loose 14 wave .08 seg max(2,8/coarse) seed 0..99999 sunbract at 0,.06*s,0
 
 // A wild flower, whichever grows there.
 def flower h=25..50 cut=0 crowd=1 coarse=1 kinds=12
