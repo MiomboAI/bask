@@ -50,6 +50,11 @@ pub struct Bloom {
     pub twist: f32,
     /// Degrees by which some have come loose and lean out more than the rest.
     pub loose: f32,
+    /// Depth of lengthwise twin furrows relative to the width, sideways sweep
+    /// in degrees, and share of petals that fold sharply or split at the tip.
+    pub furrow: f32,
+    pub sweep: f32,
+    pub torn: f32,
     /// Petals to a ring; 0 sets them in a spiral, as most flowers do that
     /// have many.
     pub ring: usize,
@@ -144,11 +149,26 @@ impl Bloom {
         let mut some = |by: f32, draw: fn(&mut Rng) -> f32| if by == 0.0 { 0.0 } else { by * draw(r) };
         let lean = (lean + some(self.loose, |r| r.f().powi(4))).to_radians();
         let turned = some(self.twist, Rng::gauss).to_radians();
-        // Folds want as many steps across as along.
+        let swept = some(self.sweep, Rng::gauss).to_radians();
+        let furrow_k = if self.furrow == 0.0 { 0.0 } else { self.furrow * r.range(0.7, 1.35) };
+        let (cleft_x, cleft_depth, roll_side, roll_amt) = if self.torn == 0.0 {
+            (0.0, 0.0, 0.0, 0.0)
+        } else {
+            let pick = r.f();
+            if pick < self.torn * 0.45 {
+                (r.range(-0.35, 0.35), r.range(0.09, 0.22), 0.0, 0.0)
+            } else if pick < self.torn {
+                (0.0, 0.0, if r.f() < 0.5 { -1.0 } else { 1.0 }, r.range(0.28, 0.62))
+            } else {
+                (0.0, 0.0, 0.0, 0.0)
+            }
+        };
+        // Folds and furrows want enough strips across the width to hold their grooves.
         let square = if self.crumple > 0.0 { (self.width / self.length).max(1.0) * 1.4 } else { 1.0 };
         let ribs = ((self.seg as f32 * square * 2.0 / 3.0) as usize).clamp(2, 48) as u32;
+        let ribs = if self.furrow > 0.0 { ribs.max(((self.seg as f32 * 0.9) as u32).clamp(4, 16)) } else { ribs };
         // A channel has its bottom in the middle.
-        let ribs = if self.fold == 0.0 { ribs } else { ribs + ribs % 2 };
+        let ribs = if self.fold == 0.0 && self.furrow == 0.0 { ribs } else { ribs + ribs % 2 };
         let folds = Folds::new(self.seed ^ m.p.len() as u32);
         let base = m.p.len() as u32;
         // Inner petals stand a little higher and closer to the middle.
@@ -161,19 +181,23 @@ impl Bloom {
             let s = if seat == 0.0 { 1.0 - (1.0 - u).powf(1.5) } else { lerp(u, u * u * (3.0 - 2.0 * u), 0.6) };
             let a = lean + seat * (1.0 - s / 0.25).max(0.0).powi(2) + curl * s.powf(1.3) + lip * ((s - 0.55).max(0.0) / 0.45).powi(2);
             let (up, away) = (a.cos(), a.sin());
-            let along = out * away + V3::Y * up;
+            let along0 = out * away + V3::Y * up;
+            let (bsn, bcs) = (swept * s).sin_cos();
+            let along = along0 * bcs + side * bsn;
+            let side_s = side * bcs - along0 * bsn;
             c += along * (len * (s - before));
             before = s;
             // Towards the middle of the flower.
             let face = V3::Y * away - out * up;
             let (sn, cs) = (turned * s).sin_cos();
-            let (side, face) = (side * cs + face * sn, face * cs - side * sn);
+            let (side, face) = (side_s * cs + face * sn, face * cs - side_s * sn);
             let w = half * self.outline(s);
             // What stands upright follows the round of the flower.
             let round = w * up.max(0.0) / c.dot(out).max(0.15 * w);
             let bend = (round + cup * (PI * s.min(0.5)).sin()).clamp(-2.6, 2.6);
             let limp = self.wave * half * s * s;
             let packed = self.crumple * half * (s * 3.0).min(1.0);
+            let furrow_env = if furrow_k > 0.0 { (PI * s).sin().max(0.0).powf(0.65) } else { 0.0 };
             // At a round foot they lie around the heart like tiles.
             let far = c.dot(out).max(1e-3);
             let laid = if seat == 0.0 { 0.0 } else { (1.0 - up).max(0.0) * (1.0 - s / 0.35).max(0.0) / far };
@@ -185,10 +209,27 @@ impl Bloom {
                     (x, 0.0)
                 };
                 let crumple = (x * 4.1 + s * 5.0 + phase[0]).sin() * 0.6 + (x * 9.7 - s * 8.0 + phase[1]).sin() * 0.4;
-                let short = self.notch * len * s.powi(6) * (1.0 - x.abs()).powi(2);
+                let cleft = if cleft_depth > 0.0 {
+                    cleft_depth * len * s.powi(5) * (-((x - cleft_x) / 0.22).powi(2)).exp()
+                } else {
+                    0.0
+                };
+                let short = self.notch * len * s.powi(6) * (1.0 - x.abs()).powi(2) + cleft;
+                let pleat = if furrow_k > 0.0 {
+                    furrow_k * w * furrow_env * ((TAU * x).cos() * 0.62 + (2.0 * TAU * x).cos() * 0.28 + (3.0 * TAU * x).cos() * 0.10)
+                } else {
+                    0.0
+                };
+                let margin_fold = if roll_amt > 0.0 {
+                    let edge = ((x * roll_side - 0.15) / 0.85).max(0.0);
+                    roll_amt * w * edge * edge * s.powf(0.9)
+                } else {
+                    0.0
+                };
                 let turn = across * w * laid;
                 let across = across * if turn.abs() > 1e-3 { turn.sin() / turn } else { 1.0 };
-                let p = c - out * (far * (1.0 - turn.cos())) + side * (across * w) + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + packed * folds.at(x, s) + (skew * x * s + self.fold * x.abs()) * w)
+                let p = c - out * (far * (1.0 - turn.cos())) + side * (across * w * (1.0 - 0.35 * margin_fold / w.max(1e-4)))
+                    + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + packed * folds.at(x, s) + (skew * x * s + self.fold * x.abs()) * w + pleat + margin_fold)
                     - along * short;
                 m.p.push(p);
                 m.n.push(face);
@@ -245,6 +286,9 @@ mod tests {
         fold: 0.0,
         twist: 0.0,
         loose: 0.0,
+        furrow: 0.0,
+        sweep: 0.0,
+        torn: 0.0,
         ring: 0,
         seg: 12,
         seed: 5,
@@ -290,5 +334,38 @@ mod tests {
         for p in &m.p {
             assert!((p.x.hypot(p.z) - 2.0).abs() < 0.1 + 0.2 * p.y.max(0.0), "{p:?}");
         }
+    }
+
+    #[test]
+    fn furrowed_swept_petals_stay_attached_and_grooved() {
+        let ray = Bloom {
+            count: 36,
+            length: 9.0,
+            inner: 0.94,
+            width: 2.4,
+            widest: 0.44,
+            foot: 0.30,
+            tip: 0.65,
+            core: 7.5,
+            open: 90.0,
+            closed: 78.0,
+            curl: 12.0,
+            lip: 16.0,
+            cup: 14.0,
+            wave: 0.08,
+            twist: 24.0,
+            furrow: 0.09,
+            sweep: 14.0,
+            torn: 0.30,
+            ring: 18,
+            seg: 14,
+            ..ROSE
+        };
+        let m = ray.mesh();
+        assert_eq!(m.springs.len(), 36);
+        // Every vertex stays finite and within the flower envelope.
+        assert!(m.p.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
+        let b = m.bounds();
+        assert!(b.size().x > 26.0 && b.size().x < 40.0, "{b:?}");
     }
 }

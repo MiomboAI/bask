@@ -332,9 +332,9 @@ mat sunheart far=8 : floret color=rgb(.080,.036,.012)
   // Receptacle floor and deep crevices between florets.
   floorc = rgb(.022,.010,.002)
   // Tight closed buds: olive-green at the centre, warm ochre-amber outward, darker bract edge near opening ring.
-  budmid = mix(rgb(.26,.22,.008),rgb(.68,.24,.005),smooth(.06,.45,rad))
-  budtip = mix(budmid,rgb(.42,.15,.004),smooth(.44,.56,rad))*(.76+.46*who)
-  budc = mix(floorc,budtip,smooth(.16,.76,h))
+  budmid = mix(rgb(.34,.28,.009),rgb(.84,.31,.005),smooth(.06,.45,rad))
+  budtip = mix(budmid,rgb(.52,.19,.004),smooth(.44,.56,rad))*(.76+.46*who)
+  budc = mix(floorc,budtip,smooth(.14,.74,h))
   // Open corolla cups: deep mahogany tube interior rising into glowing golden-orange star-lobes.
   corollatip = mix(rgb(.86,.26,.003),rgb(.98,.44,.004),who*.65+.35*smooth(.70,.98,rad))
   corollac = mix(rgb(.085,.022,.002),corollatip,smooth(.22,.78,h))
@@ -354,8 +354,29 @@ mat sunheart far=8 : floret color=rgb(.080,.036,.012)
   spec = .14
   sheen = .10
 
+// Sunflower ray petals: rich cadmium yellow, warmer amber at the foot,
+// pronounced lengthwise furrows, and light shining richly through from behind.
+mat sunpetal : petal color=rgb(.94,.50,.002) foot=rgb(.78,.27,.002) deep=.22 veins=.14
+  who = hash(floor(uv.x)+id*91)
+  across = 2*fract(uv.x)-1
+  fine = sfbm((uv.x*64,uv.y*1.3,id),4)
+  broad = sfbm((uv.x*5,uv.y*2.0,id+5),3)
+  // Prominent twin lengthwise furrows plus crisp parallel veins along each ray petal.
+  pleat = cos(6.2832*across)*.62+cos(12.566*across)*.28+cos(18.85*across)*.10
+  env = smooth(0,.12,uv.y)*smooth(1,.92,uv.y)
+  // Warm pollen flecks scattered near the foot of the petal.
+  dust = smooth(.28,.03,uv.y)*smooth(.66,.90,noise((uv.x*90,uv.y*28,id+11)))
+  base = mix(foot,color,smooth(0,deep,uv.y+.08*fine))*(1+.14*(who-.5)+.16*fine+.10*broad+.11*pleat*env)
+  color = mix(base,rgb(.88,.34,.003),.38*dust)
+  through = .54
+  rough = .40
+  spec = .20
+  sheen = .10
+  bump = .045*pleat*env+.022*fine
+  thin = 1
+
 // A sunflower, as tall as a man; its head hangs a little.
-def sunflower h=150..190 r=7..9 cut=0 crowd=1 coarse=1 kinds=6 : petal color rgb(.82,.42,.004) foot rgb(.70,.28,.004) deep .3 veins .14
+def sunflower h=150..190 r=7..9 cut=0 crowd=1 coarse=1 kinds=6 : sunpetal
   long = if(cut>0,max(20,cut*(1.7..2.1)),h)
   s = r*crowd
   low = max(long*.24,cut*1.1)
@@ -363,7 +384,7 @@ def sunflower h=150..190 r=7..9 cut=0 crowd=1 coarse=1 kinds=6 : petal color rgb
   for i 5
     leaf long*(.15..0.2) long*.15 widest .32 tip .85 teeth 9 stalk long*.06 droop 60 fold .1 wave .10 seg max(3,14/coarse) at 0,low+(long-low)*.16*i,0 turn i*137 stalkleaf
   head = group at 0,long,0 turn if(cut>0,0..360,-20..20) tilt 40..80,0,0
-    bloom 34 s*.95 width s*.33 ring 17 inner .94 widest .45 tip .8 core s*.86 open 84 closed 76 curl 10 lip 14 cup 22 wave .08 seg max(2,14/coarse) seed 0..99999 at 0,.2*s,0
+    bloom max(16,floor(51/max(1,coarse*.7))) s*1.04 width s*.335 ring max(8,floor(17/max(1,coarse*.7))) inner .94 widest .48 foot .34 tip .42 core s*.90 open 92 closed 76 curl 22 lip 24 cup 22 fold .05 twist 32 wave .13 furrow .115 sweep 15 torn .28 seg max(2,14/coarse) seed 0..99999 at 0,.17*s,0
     florets 2400 s*.94 dome s*.12 dent s*.085 tall s*.092 open .56 flare .85 lean 28 coarse coarse seed 0..99999 sunheart far s*.94 at 0,.14*s,0
     ball s*.52 seg max(5,16/coarse) greenstem scale 1,.30,1 at 0,-.20*s,0
     if coarse<6
