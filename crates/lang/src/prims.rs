@@ -73,6 +73,8 @@ pub struct Args {
     pub whole: f32,
     /// Only surveying a shot in words, without drawing it.
     pub check: bool,
+    /// Only checking for mistakes, not building a picture.
+    pub proof: bool,
     pub fields: HashMap<String, Program>,
     /// Those of all parameters that take one or more.
     pub functions: Option<Functions>,
@@ -552,6 +554,11 @@ pub const PRIMS: &[Prim] = &[
             let res = a.res(most / 140.0, finest)?;
             // Fewer and larger cells, though not so large that a part of it is missed.
             let cells = a.enough(most / res, (most / (16.0 * a.leeway)).max(24.0));
+            if a.proof && a.num("res") <= 0.0 {
+                if let Some(m) = functions.probe(size)? {
+                    return Ok(m);
+                }
+            }
             // A film has them to the last digit as they were asked for.
             if a.fewer.get() { functions.solid(size, most / cells, a.leeway) } else { functions.solid(size, res, 0.0) }
         },

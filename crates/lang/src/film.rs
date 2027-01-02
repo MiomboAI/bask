@@ -472,9 +472,21 @@ impl Film {
 
     /// Everything wrong with the film, in reading order.
     pub fn proofread(&self) -> Vec<Error> {
+        self.proofread_shots(0..self.shots.len())
+    }
+
+    /// Everything wrong with one shot, in reading order.
+    pub fn proofread_shot(&self, shot: usize) -> Vec<Error> {
+        self.proofread_shots(shot..shot + 1)
+    }
+
+    fn proofread_shots(&self, shots: std::ops::Range<usize>) -> Vec<Error> {
         let mut cache = Cache::default();
+        cache.check = true;
+        cache.proof = true;
         let mut all: Vec<Error> = vec![];
-        for (i, shot) in self.shots.iter().enumerate() {
+        for i in shots {
+            let shot = &self.shots[i];
             cache.new_shot();
             let (mut b, mut m) = lay_out(self, i, &mut cache, shot.start);
             let camera = m.camera();

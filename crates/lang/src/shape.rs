@@ -261,7 +261,7 @@ impl Builder<'_> {
         if let Some(b) = bend {
             mesh.fold(leeway, |s| bent(b, s));
         }
-        if reliefs().next().is_some() {
+        if reliefs().next().is_some() && !self.cache.proof {
             mesh.displace(leeway, |s| relief(mats, s));
         }
         if !mesh.mend(sizes::MOST) {

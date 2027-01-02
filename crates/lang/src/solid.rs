@@ -5,7 +5,7 @@ use crate::sizes::told;
 use em_base::{v3, Aabb, Fx8, V3x8, V3};
 use em_field::{Bin, Bounder, Bounds, Graph, Input, Machine, Made, Program, N};
 use em_geo::nets::{self, Asked, Body, GROUPS};
-use em_geo::Mesh;
+use em_geo::{shapes, Mesh};
 
 /// Most surfaces that a net tells apart; six are the sides that a body is cut off
 /// at where it leaves its size.
@@ -64,6 +64,38 @@ impl Functions {
             return Err("solid is empty: the expression is never negative within its size".into());
         }
         Ok(m)
+    }
+
+    /// Cheap non-emptiness check for proofreading: if any sample point inside
+    /// `size` lies strictly inside all expressions, return a placeholder box;
+    /// otherwise `Ok(None)` so the caller falls back to full meshing.
+    pub fn probe(&self, size: V3) -> Result<Option<Mesh>, String> {
+        let count = self.count();
+        if self.lists[0].is_empty() {
+            return Err("solid needs an expression over p that is negative inside".into());
+        }
+        if count > MOST / 2 {
+            return Err(format!("solid takes {} expressions, not {count}: max(a,b) is where both are, min(a,b) where one of them is", MOST / 2));
+        }
+        let prog = self.graph.compile(&self.lists.concat());
+        const N: usize = 12;
+        let mut pts = Vec::with_capacity(N * N);
+        for iy in 0..N {
+            let y = size.y * (iy as f32 + 0.5) / N as f32;
+            pts.clear();
+            for iz in 0..N {
+                let z = size.z * ((iz as f32 + 0.5) / N as f32 - 0.5);
+                for ix in 0..N {
+                    let x = size.x * ((ix as f32 + 0.5) / N as f32 - 0.5);
+                    pts.push(v3(x, y, z));
+                }
+            }
+            let vals = prog.eval_points_all(&pts, 0.0);
+            if (0..pts.len()).any(|k| vals.iter().all(|v| v[k] < 0.0)) {
+                return Ok(Some(shapes::rounded_box(size, 0.0, 1)));
+            }
+        }
+        Ok(None)
     }
 }
 

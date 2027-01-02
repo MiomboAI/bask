@@ -43,4 +43,9 @@ impl Source {
         let all = self.film.proofread();
         Wrong::film(&self.file, mend(&self.text, if all.is_empty() { errors } else { all }))
     }
+
+    /// Report errors already gathered by proofreading the whole film.
+    pub fn report_mended(&self, errors: Vec<Error>) -> Wrong {
+        Wrong::film(&self.file, mend(&self.text, errors))
+    }
 }

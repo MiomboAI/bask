@@ -3,7 +3,6 @@
 use crate::args::{Got, Want, MEASURES};
 use crate::ast::{Arg, Cmd, Expr, Span};
 use crate::build::{Builder, Names, LAST};
-use crate::cover::{self, Dent};
 use crate::error::{err, Result};
 use crate::group::{Group, Solid};
 use crate::limits;
@@ -20,7 +19,7 @@ use std::rc::Rc;
 pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "bunch", "cover", TRACES];
 
 /// Switch of `cover`: the copies follow a plant's spiral.
-const SPIRAL: &str = "spiral";
+pub(crate) const SPIRAL: &str = "spiral";
 
 /// Copies in a scattering differ, but only in this many ways, so that shapes
 /// are shared between them.
@@ -123,7 +122,7 @@ impl Builder<'_> {
     }
 
     /// Copy number `i`, built with its own randomness.
-    fn copy(&mut self, many: &Many, c: &Cmd, i: usize, varied: bool, at: Span) -> Result<Group> {
+    pub(crate) fn copy(&mut self, many: &Many, c: &Cmd, i: usize, varied: bool, at: Span) -> Result<Group> {
         let outer = (self.env.seed, self.env.draws);
         let v = if varied { hash::combine64(outer.0, i as u64) % VARIANTS } else { i as u64 % DIFFERENT };
         self.env.seed = hash::combine64(outer.0, v + 1);
@@ -283,37 +282,7 @@ impl Builder<'_> {
             }
             "cover" => {
                 let Some(base) = bearer(&place, support, names) else { return err(at, "cover needs something to cover: cover 90 seed on berry") };
-                let field = match fields.get("where") {
-                    Some((e, span)) => Some(self.field(e, *span, 1..=1)?),
-                    None => None,
-                };
-                let keep = |p: V3| field.as_ref().map_or(1.0, |f| f.eval_points(&[p], 0.0)[0]);
-                // Copies change with what they sit on.
-                self.env.timed |= names.is_timed(base);
-                let parts = self.copies(&many, c, n, varied, at)?;
-                // Room each copy keeps for itself; a negative `gap` crowds them.
-                let gap = place.gap.map_or(0.0, |g| 0.5 * g.x);
-                let reach = |g: &Group| 0.25 * (g.bounds().size().x + g.bounds().size().z) + gap;
-                let reach: Vec<f32> = parts.iter().map(reach).collect();
-                let spots = match vals.get(SPIRAL) {
-                    Some(_) => cover::spiral(base, n, keep, &mut rnd),
-                    None if self.env.timed => {
-                        let keep = |p: &[V3]| field.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(p, 0.0));
-                        cover::rooted(base, &reach, keep, seed)
-                    }
-                    None => cover::strewn(base, &reach, keep, &mut rnd),
-                };
-                let press = vals.get("press").and_then(|v| v.nums()).unwrap_or_default();
-                let depth = press.first().copied().unwrap_or(0.0);
-                for (i, (mut g, m)) in parts.into_iter().zip(spots).enumerate() {
-                    let Some(m) = m else { continue };
-                    if depth > 0.0 {
-                        let radius = press.get(1).copied().unwrap_or(2.4 * reach[i]);
-                        base.dents.borrow_mut().push(Dent { p: m.o, radius, depth });
-                    }
-                    g.transform(&(m * Xf::translate(v3(0.0, -depth, 0.0))));
-                    out.repeat(&g, i);
-                }
+                out = self.cover(base, &many, c, n, varied, at, &vals, &fields, &place, names, seed, &mut rnd)?;
                 if place.at.is_some() {
                     return err(at, "a cover goes all around; where EXPR(p) keeps it to one side");
                 }

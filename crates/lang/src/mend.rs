@@ -231,11 +231,14 @@ impl<'a> Lines<'a> {
         // A definition is looked into only where one is made: a camera that looks at it does not.
         let mut at = k;
         let mut unmade = None;
+        let mut enclosing = HashSet::new();
         for _ in 0..DEEP {
-            let Some(name) = self.read[self.top(at)].defined.clone() else { break };
-            let own = self.block(self.top(at));
+            let top = self.top(at);
+            let Some(name) = self.read[top].defined.clone() else { break };
+            enclosing.insert(top);
+            let own = self.block(top);
             let Some(user) = (0..self.lines.len()).find(|i| !own.contains(i) && self.is_sound(*i) && makes(&self.lines[*i], &name)) else {
-                let made = self.read[self.top(at)].head.as_ref().is_some_and(|h| h == "def" || h == "set");
+                let made = self.read[top].head.as_ref().is_some_and(|h| h == "def" || h == "set");
                 unmade = Some(name).filter(|_| made);
                 break;
             };
@@ -254,7 +257,11 @@ impl<'a> Lines<'a> {
                 let named = seen().find(|j| self.read[*j].names.contains(&word));
                 let made = seen().find(|j| self.read[*j].head.as_ref() == Some(&word));
                 for j in named.into_iter().chain(made) {
-                    if self.read[j].defined.is_some() { open.extend(self.block(j).filter(|b| self.is_sound(*b))) } else { open.push(j) }
+                    if self.read[j].defined.is_some() && !enclosing.contains(&j) {
+                        open.extend(self.block(j).filter(|b| self.is_sound(*b)));
+                    } else {
+                        open.push(j);
+                    }
                 }
             }
         }

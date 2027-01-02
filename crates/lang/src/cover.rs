@@ -1,11 +1,18 @@
 //! Copies set into a surface on all sides: seeds in a berry, sesame on a
 //! bun, drops on a cold glass, studs in leather.
 
-use crate::group::Solid;
+use crate::arrange::{Many, SPIRAL};
+use crate::ast::{Cmd, Expr, Span};
+use crate::build::{Builder, Names};
+use crate::error::Result;
+use crate::group::{Group, Solid};
+use crate::place::Place;
+use crate::value::Val;
 use em_base::{hash, par, v3, Aabb, Xf, V3};
 use em_geo::{Mesh, Ray, Shape};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A dimple pressed into a surface by what sits there.
@@ -14,6 +21,71 @@ pub struct Dent {
     pub p: V3,
     pub radius: f32,
     pub depth: f32,
+}
+
+impl Builder<'_> {
+    /// Lay out a `cover` statement onto `base`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn cover(
+        &mut self,
+        base: &Rc<Solid>,
+        many: &Many,
+        c: &Cmd,
+        n: usize,
+        varied: bool,
+        at: Span,
+        vals: &HashMap<String, Val>,
+        fields: &HashMap<String, (Expr, Span)>,
+        place: &Place,
+        names: &Names,
+        seed: u64,
+        rnd: &mut impl FnMut() -> f32,
+    ) -> Result<Group> {
+        let mut out = Group::default();
+        let field = match fields.get("where") {
+            Some((e, span)) => Some(self.field(e, *span, 1..=1)?),
+            None => None,
+        };
+        // Copies change with what they sit on.
+        self.env.timed |= names.is_timed(base);
+        let has_solids = base.group.solids().next().is_some();
+        if self.cache.proof || !has_solids {
+            if n > 0 {
+                let before = self.busy;
+                let g = self.copy(many, c, 0, varied, at)?;
+                self.foresee(before, n, at, |b, i| drop(b.copy(many, c, i, varied, at)))?;
+                let emit = if !g.vistas.is_empty() || !g.sims.is_empty() { n } else { usize::from(has_solids) };
+                (0..emit).for_each(|i| out.repeat(&g, i));
+            }
+            return Ok(out);
+        }
+        let parts = self.copies(many, c, n, varied, at)?;
+        // Room each copy keeps for itself; a negative `gap` crowds them.
+        let gap = place.gap.map_or(0.0, |g| 0.5 * g.x);
+        let reach = |g: &Group| 0.25 * (g.bounds().size().x + g.bounds().size().z) + gap;
+        let reach: Vec<f32> = parts.iter().map(reach).collect();
+        let keep = |p: V3| field.as_ref().map_or(1.0, |f| f.eval_points(&[p], 0.0)[0]);
+        let spots = match vals.get(SPIRAL) {
+            Some(_) => spiral(base, n, keep, rnd),
+            None if self.env.timed => {
+                let keep = |p: &[V3]| field.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(p, 0.0));
+                rooted(base, &reach, keep, seed)
+            }
+            None => strewn(base, &reach, keep, rnd),
+        };
+        let press = vals.get("press").and_then(|v| v.nums()).unwrap_or_default();
+        let depth = press.first().copied().unwrap_or(0.0);
+        for (i, (mut g, m)) in parts.into_iter().zip(spots).enumerate() {
+            let Some(m) = m else { continue };
+            if depth > 0.0 {
+                let radius = press.get(1).copied().unwrap_or(2.4 * reach[i]);
+                base.dents.borrow_mut().push(Dent { p: m.o, radius, depth });
+            }
+            g.transform(&(m * Xf::translate(v3(0.0, -depth, 0.0))));
+            out.repeat(&g, i);
+        }
+        Ok(out)
+    }
 }
 
 /// Fraction of a turn between neighbours on a plant's spiral.
@@ -103,6 +175,9 @@ pub fn rooted(base: &Solid, reach: &[f32], keep: impl Fn(&[V3]) -> Vec<f32> + Sy
     let solids: Vec<(Arc<Shape>, Xf)> = base.group.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
     let area = |(s, xf): &(Arc<Shape>, Xf)| (0..s.mesh.tri.len()).map(|t| twice_area(&s.mesh, xf, t)).sum::<f32>();
     let areas: Vec<f32> = solids.iter().map(area).collect();
+    if areas.iter().all(|&a| a <= 0.0) {
+        return vec![None; reach.len()];
+    }
     let own = |i: usize, line: u32, n: u32| {
         let copy = hash::combine(hash::combine(seed as u32, (seed >> 32) as u32), i as u32);
         hash::unit(hash::combine(hash::combine(copy, line), n))

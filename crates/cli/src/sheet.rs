@@ -273,6 +273,10 @@ pub fn look(args: &Args, answer: &Answer) -> Result<End, Wrong> {
     // to be traced after all is built anew, and shares nothing with it.
     let mut whole = Cache::default();
     for (s, moments) in moments {
+        let faults = film.proofread_shot(s);
+        if !faults.is_empty() {
+            return Err(if film.shots.len() == 1 { source.report_mended(faults) } else { source.report(faults) });
+        }
         let frames = film.frames(s);
         // Times are told as they are asked for.
         let from = if args.on("shot") { 0.0 } else { film.before(s) };
