@@ -236,9 +236,10 @@ impl Runnels {
         there.into_iter().chain(passed).reduce(f32::min)
     }
 
-    /// Seconds after which there is a drop again that `run` has taken along.
-    fn back(&self, run: &Run, key: u32) -> f32 {
-        run.on.period * (0.5 + unit(combine(key, run.key)))
+    /// When there is a drop again at `p` that `run` has taken along: some time
+    /// after that has gone by with all its length.
+    fn back(&self, run: &Run, p: V3, key: u32) -> f32 {
+        run.passes(p.y.min(run.on.top) - 3.0 * run.r) + run.on.period * (0.5 + unit(combine(key, run.key)))
     }
 
     /// How much there is of a drop at `p` that whatever comes down a track
@@ -248,9 +249,9 @@ impl Runnels {
         for (run, left) in runs.iter().zip(left) {
             let Some(gone) = self.taken(run, p, r) else { return 1.0 };
             if self.time >= gone {
-                let back = self.back(run, key);
+                let back = self.back(run, p, key);
                 let free = !left.iter().any(|l| l.r >= r && l.touches(p, r));
-                return if free { smooth(back, back + grows(r), self.time - gone) } else { 0.0 };
+                return if free { smooth(back, back + grows(r), self.time) } else { 0.0 };
             }
             if self.time > gone - 0.03 {
                 return smooth(gone, gone - 0.03, self.time);
@@ -278,7 +279,7 @@ impl Runnels {
             for l in left.iter_mut().filter(|l| r > l.r && l.touches(p, r)) {
                 // It grows until the two touch.
                 let apart = (((p - l.at).len() - l.r) / r).clamp(0.0, 1.0);
-                let falls = self.taken(run, p, r).map_or(f32::NEG_INFINITY, |gone| gone + self.back(run, key) + grows(r) * apart);
+                let falls = self.taken(run, p, r).map_or(f32::NEG_INFINITY, |_| self.back(run, p, key) + grows(r) * apart);
                 l.until = l.until.min(falls);
             }
         }
@@ -647,6 +648,28 @@ mod tests {
             was = now;
         }
         assert!(gone > 100, "{gone}");
+    }
+
+    /// None of those that cling or were left lies over the one that gathers.
+    #[test]
+    fn what_gathers_takes_its_neighbours() {
+        for k in 0..240 {
+            let on = Runnels { thick: 1.5, big: 0.4, ..pane(k as f32 * 0.25) };
+            let settled = on.settled();
+            for t in on.tracks() {
+                let run = &t.runs(on.time)[0];
+                let left = t.runs(on.time).map(|run| on.left(&run, &settled));
+                let age = on.time - run.began;
+                // Full, and not yet on its way.
+                if age < t.period * GATHERS || run.front(on.time) < t.top - 0.01 {
+                    continue;
+                }
+                let middle = v3(t.x(t.top), t.top + run.r, 0.0);
+                for &(p, r, key) in settled.iter().filter(|(p, r, _)| (*p - middle).len() < run.r + 0.5 * r) {
+                    assert!(on.spared(&t, &left, p, r, key) < 0.01, "at {} s one of {r} cm at {p:?}", on.time);
+                }
+            }
+        }
     }
 
     /// A drop that wind has drawn out holds as much water, and its normals still
