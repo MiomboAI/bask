@@ -132,8 +132,8 @@ impl Builder<'_> {
         let numbers = sheet.numbers().chain([thick, dropped as u8 as f32, net.is_some() as u8 as f32]);
         let key = numbers.fold(17, |k, v| hash::combine64(k, v.to_bits() as u64));
         let key = parts.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, s.key()), x));
-        self.busy = self.busy.and(0, !self.cache.shapes.has(key) as usize).fitting(at)?;
-        let foreseen = self.busy.foreseen;
+        self.busy = self.busy.and(0, !self.cache.shapes.has(self.shape_key(key)) as usize).fitting(at)?;
+        let foreseen = self.busy.foreseen || self.cache.proof;
         let lay = || {
             if foreseen {
                 // Something as large, for what stands on it.

@@ -320,6 +320,7 @@ impl Builder<'_> {
                     self.busy = self.busy.and(n, 0).fitting(at)?;
                 }
                 let spots = match &target {
+                    _ if self.cache.proof => vec![Some(Xf::ID); parts.len()],
                     _ if heap => self.heap(&parts, target.as_ref(), radius, place.spot(), names),
                     Some(b) => {
                         // Around a point they lie close together, else all

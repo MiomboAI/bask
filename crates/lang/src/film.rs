@@ -480,6 +480,51 @@ impl Film {
         self.proofread_shots(shot..shot + 1)
     }
 
+    /// Whether `shot` uses heavy author-written commands (`solid`, `cover`, `drape`)
+    /// worth proofreading before staging so mistakes fail fast without slowing other films.
+    pub fn proofread_first(&self, shot: usize) -> bool {
+        let mut seen = HashSet::new();
+        self.has_heavy(&self.shots[shot].common, &mut seen) || self.has_heavy(&self.shots[shot].body, &mut seen)
+    }
+
+    fn has_heavy<'a>(&'a self, stmts: &'a [Stmt], seen: &mut HashSet<&'a str>) -> bool {
+        for s in stmts {
+            match &s.kind {
+                StmtKind::Cmd(c) => {
+                    if matches!(c.head.as_str(), "cover" | "solid" | "drape") {
+                        return true;
+                    }
+                    let mut check_def = |name: &'a str| -> bool {
+                        if let Some(d) = self.lib.defs.get(name).filter(|d| d.span.file == OWN) {
+                            if seen.insert(name) && self.has_heavy(&d.body, seen) {
+                                return true;
+                            }
+                        }
+                        false
+                    };
+                    if check_def(&c.head)
+                        || c.args.iter().any(|a| matches!(&a.e, Expr::Name(n) if check_def(n)))
+                        || self.has_heavy(&c.body, seen)
+                    {
+                        return true;
+                    }
+                }
+                StmtKind::For(_, _, body) => {
+                    if self.has_heavy(body, seen) {
+                        return true;
+                    }
+                }
+                StmtKind::If(_, then, else_) => {
+                    if self.has_heavy(then, seen) || self.has_heavy(else_, seen) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn proofread_shots(&self, shots: std::ops::Range<usize>) -> Vec<Error> {
         let mut cache = Cache::default();
         cache.check = true;

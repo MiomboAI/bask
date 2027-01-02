@@ -580,9 +580,28 @@ impl<'a> Builder<'a> {
             let (g, p) = self.make(&c.head, &c.args, at, names)?;
             ((*g).clone(), p)
         };
-        self.work(&mut own, &place, at)?;
-        if let Some((mat, level)) = &place.with {
-            self.fill(&mut own, mat, *level, at)?;
+        let apply = |b: &mut Self, own: &mut Group, place: &Place| -> Result<()> {
+            b.work(own, place, at)?;
+            if let Some((mat, level)) = &place.with {
+                b.fill(own, mat, *level, at)?;
+            }
+            Ok(())
+        };
+        if let Err(e) = apply(self, &mut own, &place) {
+            if !self.cache.proof || matches!(c.head.as_str(), GROUP | HANG) || arranged || VISTA.contains(&c.head.as_str()) {
+                return Err(e);
+            }
+            self.cache.proof = false;
+            let retry = if c.head == HULL && !c.body.is_empty() {
+                self.hulled(c, at, names)
+            } else if unites(c) {
+                self.united(c, at, names)
+            } else {
+                self.make(&c.head, &c.args, at, names).map(|(g, p)| ((*g).clone(), p))
+            }
+            .and_then(|(mut g, p)| apply(self, &mut g, &p).map(|()| (g, p)));
+            self.cache.proof = true;
+            (own, place) = retry?;
         }
         // Size first: what stands on the object keeps its own size.
         let bounds = own.bounds();
@@ -873,7 +892,7 @@ impl<'a> Builder<'a> {
     /// The body of a definition, for settled arguments and the current seed,
     /// and what its surfaces say.
     fn instance(&mut self, def: &Rc<Def>, bound: Bound, at: Span) -> Result<(Rc<Group>, Rc<Worn>)> {
-        let id = hash::combine64(bound.id(def, self.env.seed, &self.skin), self.scenery as u64);
+        let id = hash::combine64(bound.id(def, self.env.seed, &self.skin), self.scenery as u64 | ((self.cache.proof as u64) << 1));
         let key = bound.skin.key().map_or(id, |k| hash::combine64(id, k));
         if let Some(done) = self.env.recall(self.cache.defs.get(&key)) {
             return Ok(done);

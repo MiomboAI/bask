@@ -234,6 +234,10 @@ impl Builder<'_> {
     /// real relief move the mesh, so they are part of the key. The first one
     /// has the say about how it is bent: parts of one body stay together.
     /// `make` also tells whether it is coarser than in a film.
+    pub(crate) fn shape_key(&self, key: u64) -> u64 {
+        if self.cache.proof { hash::combine64(key, 0x7072_6f6f) } else { key }
+    }
+
     pub(crate) fn shape(
         &mut self,
         key: u64,
@@ -242,7 +246,7 @@ impl Builder<'_> {
     ) -> std::result::Result<Arc<Shape>, String> {
         let reliefs = || mats.iter().filter_map(|m| m.displace.as_ref());
         let bend = mats.first().and_then(|m| m.warp.as_ref());
-        let key = bend.into_iter().chain(reliefs()).fold(key, |k, d| hash::combine64(k, d.key()));
+        let key = self.shape_key(bend.into_iter().chain(reliefs()).fold(key, |k, d| hash::combine64(k, d.key())));
         if let Some(s) = self.cache.shapes.get(key) {
             return Ok(s);
         }

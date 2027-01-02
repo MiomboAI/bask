@@ -42,12 +42,12 @@ impl Builder<'_> {
     /// has them is done with those of a film, or else it is told what is wrong with it.
     pub(crate) fn united(&mut self, c: &Cmd, at: Span, names: &Names) -> Result<(Group, Place)> {
         let got = self.arguments(&c.head, &[], false, &c.args, names)?;
-        let leeway = self.cache.grain.leeway;
+        let (leeway, proof) = (self.cache.grain.leeway, self.cache.proof);
         let mut made = self.one_of(c, &got, at);
-        if made.is_err() && leeway > 0.0 {
-            self.cache.grain.leeway = 0.0;
+        if made.is_err() && (leeway > 0.0 || proof) {
+            (self.cache.grain.leeway, self.cache.proof) = (0.0, false);
             made = self.one_of(c, &got, at);
-            self.cache.grain.leeway = leeway;
+            (self.cache.grain.leeway, self.cache.proof) = (leeway, proof);
         }
         Ok((made?, got.place))
     }

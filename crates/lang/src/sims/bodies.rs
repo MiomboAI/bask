@@ -423,6 +423,9 @@ impl Builder<'_> {
     /// An apple dropped upright tips over and rolls on for a hand's breadth or
     /// two; as it lies then, it can be dropped and hardly moves.
     fn held(&mut self, g: &Group, free: Free, high: f32, at: Span) -> Xf {
+        if self.cache.proof {
+            return Xf::ID;
+        }
         const TRIES: usize = 3;
         let (middle, size) = (g.bounds().center(), g.bounds().size());
         let near = (0.25 * size.x.max(size.z)).max(2.0);
@@ -446,6 +449,9 @@ impl Builder<'_> {
     /// against whatever stands there already; what rolls off is left out.
     /// Without a base they fall on level ground around the origin.
     pub(crate) fn heap(&mut self, parts: &[Rc<Solid>], base: Option<&Rc<Solid>>, radius: Option<f32>, spot: (f32, f32), names: &Names) -> Vec<Option<Xf>> {
+        if self.cache.proof {
+            return vec![Some(Xf::ID); parts.len()];
+        }
         let Some(size) = parts.iter().map(|p| p.bounds.size().max_comp()).reduce(f32::max) else { return vec![] };
         let b = base.map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds);
         let heaped = size * (parts.len() as f32).cbrt() * 0.5;

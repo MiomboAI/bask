@@ -107,6 +107,7 @@ pub struct Land {
     level: f32,
     key: u64,
     at: Span,
+    proof: bool,
 }
 
 impl Land {
@@ -166,6 +167,9 @@ impl Land {
 
     /// Height at one place.
     pub fn at(&self, x: f32, z: f32) -> f32 {
+        if self.proof {
+            return 0.0;
+        }
         self.over(&[v3(x, 0.0, z)])[0]
     }
 
@@ -248,8 +252,10 @@ impl Builder<'_> {
         };
         let mat = self.surface(got.mat, &got.edits, at)?;
         let key = hash::combine64(mat.key, shape.as_ref().map_or(0x1a9d, |f| f.key()));
-        let mut land = Land { shape, mat, level: 0.0, key, at };
-        land.level = land.at(0.0, 0.0);
+        let mut land = Land { shape, mat, level: 0.0, key, at, proof: self.cache.proof };
+        if !land.proof {
+            land.level = land.at(0.0, 0.0);
+        }
         land.key = hash::combine64(land.key, land.level.to_bits() as u64);
         Ok((land, got.place))
     }

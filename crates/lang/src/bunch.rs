@@ -228,6 +228,13 @@ impl Builder<'_> {
             item.set(CUT, h.height, at);
         }
         let parts: Vec<Rc<Solid>> = self.copies(&many, c, n, true, at)?.into_iter().map(|g| Solid::new(upright(g))).collect();
+        if self.cache.proof {
+            let mut out = Group::default();
+            for (i, part) in parts.iter().enumerate() {
+                out.repeat(&part.group, i);
+            }
+            return Ok((out, hold.is_none().then_some(place)));
+        }
         let hold = hold.unwrap_or_else(|| Hold::tied(&parts));
         let foot = Xf::translate(hold.vessel.as_ref().map_or(V3::ZERO, |v| v.foot));
         let mut out = Group::default();

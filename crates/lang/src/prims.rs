@@ -554,7 +554,7 @@ pub const PRIMS: &[Prim] = &[
             let res = a.res(most / 140.0, finest)?;
             // Fewer and larger cells, though not so large that a part of it is missed.
             let cells = a.enough(most / res, (most / (16.0 * a.leeway)).max(24.0));
-            if a.proof && a.num("res") <= 0.0 {
+            if a.proof {
                 if let Some(m) = functions.probe(size)? {
                     return Ok(m);
                 }
