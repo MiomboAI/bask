@@ -148,13 +148,15 @@ impl Track {
     /// The drop that is on its way at time `t` and the one before it.
     fn runs(&self, t: f32) -> [Run<'_>; 2] {
         let turn = ((t + self.phase) / self.period).floor() as i32;
-        [turn, turn - 1].map(|turn| {
-            let key = combine(self.key, turn as u32);
-            let r = RUNS.0 + (RUNS.1 - RUNS.0) * unit(combine(key, 77));
-            let quick = unit(combine(key, 80));
-            let pace = 0.29 / r / (4.0 + 16.0 * quick * quick);
-            Run { on: self, key, r, began: turn as f32 * self.period - self.phase, pace }
-        })
+        [turn, turn - 1].map(|turn| self.run(turn))
+    }
+
+    fn run(&self, turn: i32) -> Run<'_> {
+        let key = combine(self.key, turn as u32);
+        let r = RUNS.0 + (RUNS.1 - RUNS.0) * unit(combine(key, 77));
+        let quick = unit(combine(key, 80));
+        let pace = 0.29 / r / (4.0 + 16.0 * quick * quick);
+        Run { on: self, key, r, began: turn as f32 * self.period - self.phase, pace }
     }
 }
 
@@ -211,7 +213,7 @@ impl Runnels {
         let tracks = self.tracks();
         let settled = self.settled();
         drops::prepare(std::array::from_fn(|n| settled.iter().any(|(_, r, _)| self.detail(*r).net == n)), self.greasy);
-        let left: Vec<[Vec<Left>; 2]> = tracks.iter().map(|t| t.runs(self.time).map(|run| self.left(&run, &settled))).collect();
+        let left: Vec<[Vec<Left>; 2]> = tracks.iter().map(|t| t.runs(self.time).map(|run| self.left(&run, &settled, &tracks))).collect();
         for &(p, r, key) in &settled {
             let near = tracks.iter().zip(&left).filter(|(t, _)| (p.x - t.x).abs() < 2.5);
             let size = near.map(|(t, left)| self.spared(t, left, p, r, key)).fold(1.0, f32::min);
@@ -262,7 +264,7 @@ impl Runnels {
 
     /// The small drops that `run` leaves behind, those that stay for themselves:
     /// what touches flows together, and so do they with what falls on them later.
-    fn left(&self, run: &Run, settled: &[(V3, f32, u32)]) -> Vec<Left> {
+    fn left(&self, run: &Run, settled: &[(V3, f32, u32)], tracks: &[Track]) -> Vec<Left> {
         let t = run.on;
         let all = (0..LEFT).filter_map(|k| {
             let key = combine(t.key ^ 0x7a11, k);
@@ -281,6 +283,20 @@ impl Runnels {
                 let apart = (((p - l.at).len() - l.r) / r).clamp(0.0, 1.0);
                 let falls = self.taken(run, p, r).map_or(f32::NEG_INFINITY, |_| self.back(run, p, key) + grows(r) * apart);
                 l.until = l.until.min(falls);
+            }
+        }
+        // Nor do they outlive what runs down beside this track.
+        for l in &mut left {
+            let born = run.passes(l.at.y - run.r * 4.0);
+            for o in tracks.iter().filter(|o| o.key != t.key && (o.x - t.x).abs() < 4.0) {
+                let turn = |time: f32| ((time + o.phase) / o.period).floor() as i32;
+                for other in (turn(born) - 1..=turn(self.time)).map(|turn| o.run(turn)) {
+                    let Some(gone) = self.taken(&other, l.at, l.r) else { break };
+                    let by = other.passes(l.at.y.min(o.top) - 3.0 * other.r);
+                    if by > born {
+                        l.until = l.until.min(if gone > born { gone } else { f32::NEG_INFINITY });
+                    }
+                }
             }
         }
         left
@@ -332,22 +348,27 @@ impl Runnels {
         Ground { at: V3::ZERO, along: v3(sin, cos, 0.0) * (half * r), r: wide * r }
     }
 
+    /// Where drop `k` left on a track is now, and its radius.
+    fn remains(&self, t: &Track, left: &[Vec<Left>; 2], k: u32) -> Option<(V3, f32)> {
+        let runs = t.runs(self.time);
+        let there = |i: usize| {
+            let l = left[i].iter().find(|l| l.k == k)?;
+            // The next one takes along what the one before has left.
+            let taken = if i == 0 { f32::INFINITY } else { self.taken(&runs[0], l.at, l.r).unwrap_or(f32::INFINITY) };
+            let age = self.time - runs[i].passes(l.at.y - runs[i].r * 4.0);
+            let r = l.r * smooth(0.0, 0.05, age) * smooth(0.0, 0.03, taken.min(l.until) - self.time);
+            (r > 0.0).then_some((l.at, r))
+        };
+        there(0).or_else(|| there(1))
+    }
+
     /// The small drops left on a track by the last that ran down and the one before.
     fn trail(&self, m: &mut Mesh, t: &Track, left: &[Vec<Left>; 2]) {
-        let runs = t.runs(self.time);
         for k in 0..LEFT {
             let key = combine(t.key ^ 0x7a11, k);
             let share = 0.08 + 0.42 * unit(combine(key, 1)).powi(3);
-            // The next one takes along what the one before has left.
-            let there = |i: usize| {
-                let l = left[i].iter().find(|l| l.k == k)?;
-                let taken = if i == 0 { f32::INFINITY } else { self.taken(&runs[0], l.at, l.r).unwrap_or(f32::INFINITY) };
-                let age = self.time - runs[i].passes(l.at.y - runs[i].r * 4.0);
-                let r = l.r * smooth(0.0, 0.05, age) * smooth(0.0, 0.03, taken.min(l.until) - self.time);
-                (r > 0.0).then_some((l.at, r))
-            };
             let y = t.top * (1.0 - (k as f32 + unit(combine(key, 0))) / LEFT as f32);
-            let (at, r) = there(0).or_else(|| there(1)).unwrap_or((v3(t.x(y), y, 0.0), 0.0));
+            let (at, r) = self.remains(t, left, k).unwrap_or((v3(t.x(y), y, 0.0), 0.0));
             self.bead(m, Place { at, lean: 0.0 }, RUNS.1 * share, r / (RUNS.1 * share), key);
         }
     }
@@ -654,19 +675,24 @@ mod tests {
     #[test]
     fn what_gathers_takes_its_neighbours() {
         for k in 0..240 {
-            let on = Runnels { thick: 1.5, big: 0.4, ..pane(k as f32 * 0.25) };
-            let settled = on.settled();
-            for t in on.tracks() {
+            let on = Runnels { wide: 5.0, runs: 3.0, big: 0.4, ..pane(k as f32 * 0.25) };
+            let (settled, tracks) = (on.settled(), on.tracks());
+            let left: Vec<_> = tracks.iter().map(|t| t.runs(on.time).map(|run| on.left(&run, &settled, &tracks))).collect();
+            for (t, own) in tracks.iter().zip(&left) {
                 let run = &t.runs(on.time)[0];
-                let left = t.runs(on.time).map(|run| on.left(&run, &settled));
-                let age = on.time - run.began;
                 // Full, and not yet on its way.
-                if age < t.period * GATHERS || run.front(on.time) < t.top - 0.01 {
+                if on.time - run.began < t.period * GATHERS || run.front(on.time) < t.top - 0.01 {
                     continue;
                 }
                 let middle = v3(t.x(t.top), t.top + run.r, 0.0);
-                for &(p, r, key) in settled.iter().filter(|(p, r, _)| (*p - middle).len() < run.r + 0.5 * r) {
-                    assert!(on.spared(&t, &left, p, r, key) < 0.01, "at {} s one of {r} cm at {p:?}", on.time);
+                let over = |p: V3, r: f32| (p - middle).len() < run.r + 0.5 * r;
+                for &(p, r, key) in settled.iter().filter(|(p, r, _)| over(*p, *r)) {
+                    assert!(on.spared(t, own, p, r, key) < 0.01, "at {} s one of {r} cm at {p:?}", on.time);
+                }
+                for (o, left) in tracks.iter().zip(&left) {
+                    for (p, r) in (0..LEFT).filter_map(|k| on.remains(o, left, k)) {
+                        assert!(!over(p, r), "at {} s one left at {p:?}", on.time);
+                    }
                 }
             }
         }
