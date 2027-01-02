@@ -125,6 +125,11 @@ impl Expr {
         }
     }
 
+    /// Does it begin with a minus?
+    fn is_less(&self) -> bool {
+        matches!(self, Expr::Neg(_)) || matches!(self, Expr::Num(v, _) if *v < 0.0)
+    }
+
     /// As it is written beside something that binds so strongly.
     fn beside(&self, binds: u8) -> String {
         let own = match self {
@@ -185,6 +190,7 @@ impl Display for Expr {
             Expr::Name(n) => write!(f, "{n}"),
             Expr::Str(s) => write!(f, "\"{s}\""),
             Expr::Neg(a) => write!(f, "-{}", a.beside(u8::MAX)),
+            Expr::Bin(BinOp::Pow, a, b) if a.is_less() => write!(f, "({a})^{}", b.beside(BinOp::Pow.binds() + 1)),
             Expr::Bin(op, a, b) => write!(f, "{}{}{}", a.beside(op.binds()), op.sign(), b.beside(op.binds() + 1)),
             Expr::Call(n, a) => write!(f, "{n}({})", list(a)),
             Expr::Tuple(a) => write!(f, "{}", list(a)),

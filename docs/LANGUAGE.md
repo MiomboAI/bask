@@ -345,7 +345,7 @@ value: of `floor(x)` one per unit), `smooth(2,5,x)` (0 up to 2, 1 from 5 on), `s
 mix clamp min max smin rmin rmax abs sin cos len dot norm angle fract floor pow if`, `pick`
 (`pick(rnd(3),"A","B","C")` is one of a list, of anything, counted from 0), `slow`
 (the number itself, for what gently bends a finer pattern: that then costs less),
-operators `+ - * / % ^ < >= == & |`. Patterns too fine for a pixel turn into their
+operators `+ - * / % ^ < >= == & |` (`-x^2` is `-(x^2)`). Patterns too fine for a pixel turn into their
 mean and into roughness.
 
 ## files

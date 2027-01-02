@@ -416,7 +416,8 @@ impl<'a> Cur<'a> {
             return self.inside(|c| c.unary(loose));
         }
         if self.eat("-") {
-            let e = self.inside(|c| c.unary(loose))?;
+            // As on paper, `-x^2` is less than nothing.
+            let e = self.inside(|c| c.level(BinOp::Pow.binds(), loose))?;
             self.on(self.high)?;
             return Ok(match e {
                 Expr::Num(v, u) => Expr::Num(-v, u),
@@ -520,6 +521,15 @@ mod tests {
         let c = cmd("mug at 3, h*2 turn 30");
         assert_eq!(c.args.len(), 4);
         assert!(matches!(&c.args[1].e, Expr::Tuple(v) if v.len() == 2));
+    }
+
+    #[test]
+    fn a_power_comes_before_the_minus_in_front_of_it() {
+        for (s, same) in [("-x^2", "-(x^2)"), ("-(x+1)^2*3", "-((x+1)^2)*3"), ("2^-x^2", "2^(-(x^2))"), ("-p.x^2", "-(p.x^2)"), ("(-x)^2", "(-x)^2"), ("(-2)^2", "(-2)^2"), ("2*-3", "2*-3")] {
+            let [a, b] = [s, same].map(|s| format!("{:?}", cmd(&format!("ball {s}")).args[0].e));
+            assert_eq!(a, b, "{s}");
+            assert_eq!(format!("{:?}", cmd(&format!("ball {}", cmd(&format!("ball {s}")).args[0].e)).args[0].e), a, "{s} as it is quoted");
+        }
     }
 
     #[test]
