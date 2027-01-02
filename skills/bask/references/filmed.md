@@ -1,6 +1,6 @@
 # What looks filmed
 
-**Holds:** water, weather, land from the air, things on a table, glass, lamps, lettering.
+**Holds:** water, weather, land from the air, flowers from near, things on a table, glass, lamps, lettering.
 **Does not, even when the check says `ok`:** streets and cars from near, woods and meadows in even light, waterfalls, anything built from shapes that everybody knows well, as a face or an animal.
 
 What helps most: daylight, a camera that stands or creeps, one thing near and sharp before a soft distance, and wind, drops or water that move by themselves at real speed.

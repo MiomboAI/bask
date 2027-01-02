@@ -50,7 +50,13 @@ https://github.com/user-attachments/assets/b5cb4cd7-0b65-42b7-a397-8a1bdeacda92
 
 https://github.com/user-attachments/assets/96e72f0b-228a-4f2b-94da-89c3a2f3c54c
 
-## A field, a kitchen, a forest
+## Sunflowers, a field, a kitchen, a forest
+
+**Sunflowers**, [12 lines](scenes/sunflowers.em), wind, bees and lark included:
+
+https://github.com/user-attachments/assets/7328984f-8eab-4cfd-aa23-9751efe408b2
+
+**Poppies, coffee, pancakes and more:**
 
 https://github.com/user-attachments/assets/24e7219c-320c-4275-903f-fa31da7593ab
 

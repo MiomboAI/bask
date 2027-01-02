@@ -5,11 +5,13 @@
 3. Without `--size` it is full HD: 4 to 20 times as long, up to 12 GB.
 4. `--on a,b,here` shares a render over ssh and resumes from `.parts/`.
 
-Take frames (`ffmpeg -ss 2 -i film.mp4 -frames:v 1 f.png`) at full size: first, last and where most moves. Stills hide flicker: `-vf crop=iw:2:0:ih/3,tile=1x99` stacks one line of 99 frames, where motion draws curves and flicker stripes. Done when these leave nothing to change.
+Look at frames (`ffmpeg -ss 2 -i film.mp4 -frames:v 1 f.png`) at full size: first, last, where most moves. Stills hide flicker: `-vf crop=iw:2:0:ih/3,tile=1x99` stacks a line of 99 frames: motion draws curves, flicker stripes.
 
 | What is wrong | What helps |
 |---|---|
-| Blotches in a soft distance that moves | `--spp 8`, 4 times as long |
+| Blotches in a soft moving distance | `--spp 8` |
 | Leaves near or out of focus flicker | `wind .7 right` |
-| White specks that crawl in cut glass in the sun | More paths hardly help: stand further off or soften the sun |
-| Fur or seeds smear on a shape that changes fast | Let it change slowly, or not at all |
+| White specks in glass or drops | `--spp 16` |
+| What floats over ground hops | Put it into a `def` at `0,0,0` |
+| Fur or seeds smear on a fast changing shape | Change it slowly |
+| A click is not heard | Quieter wind: `sound wind soft -18` |
