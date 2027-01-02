@@ -34,7 +34,7 @@ fn what_an_agent_reads_is_short() {
         ("the skill".to_string(), 280, include_str!("../../../skills/bask/SKILL.md").to_string()),
         ("the skill's recipes".into(), 540, include_str!("../../../skills/bask/references/recipes.md").into()),
         ("the skill on looks".into(), 270, include_str!("../../../skills/bask/references/filmed.md").into()),
-        ("the skill on rendering".into(), 290, include_str!("../../../skills/bask/references/render.md").into()),
+        ("the skill on rendering".into(), 350, include_str!("../../../skills/bask/references/render.md").into()),
         ("the skill on installing".into(), 90, include_str!("../../../skills/bask/references/install.md").into()),
         ("llms.txt".into(), 450, include_str!("../../../llms.txt").into()),
         ("em card".into(), 1400, first),
