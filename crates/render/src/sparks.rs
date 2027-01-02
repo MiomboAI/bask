@@ -23,7 +23,7 @@ use crate::lens::Lens;
 use crate::path::{self, look_again, render_tile, seed, Again, Common, Errand, Extras, Order, Record, Records, Shift, Spark, ONE, PUPIL};
 use crate::prepare::Prepared;
 use crate::rush::Cast;
-use crate::strays::{self, Stray};
+use crate::strays;
 use em_base::hash::combine;
 use em_base::sampler::{disc, Sampler8};
 use em_base::{par, Fx8, Ix8, V3x8, LANES, V3};
@@ -73,6 +73,9 @@ const BATCH: usize = 2048;
 pub struct Limits {
     across: usize,
     of: Vec<f32>,
+    /// Blocks whose sparks are already clean enough in place, so `share`
+    /// neither extracts nor lays sparks on top of them.
+    sparks_common: Vec<bool>,
 }
 
 impl Limits {
@@ -101,13 +104,21 @@ impl Limits {
         let light = near(&light, [w, h], 1);
         let [across, down] = [set.w, set.h].map(|n| n.div_ceil(BLOCK));
         let of = |i: usize| BRIGHT * light[i / across * BLOCK / AHEAD * w + i % across * BLOCK / AHEAD].max(least);
-        Some(Limits { across, of: (0..across * down).map(of).collect() })
+        Some(Limits { across, of: (0..across * down).map(of).collect(), sparks_common: vec![false; across * down] })
     }
 
     /// For a pixel.
     #[inline(always)]
     pub fn of(&self, x: usize, y: usize) -> f32 {
         self.of[y / BLOCK * self.across + x / BLOCK]
+    }
+
+    /// Luminance threshold for sharing a spark at `(x, y)`, infinite where the
+    /// block already keeps its own sparks in `Frame::air`.
+    #[inline(always)]
+    pub fn spark_of(&self, x: usize, y: usize) -> f32 {
+        let b = y / BLOCK * self.across + x / BLOCK;
+        if self.sparks_common[b] { f32::INFINITY } else { self.of[b] }
     }
 
     /// See from the first round what is no rarity: sparks about which the paths
@@ -145,13 +156,13 @@ impl Limits {
             let seen = plain[b] / pixels > (FINE * light[b] / pixels).powi(2);
             Common { sparks: often[b] > 0.0 && !(seen && plain[b] > GAIN * shared[b]), strays: strays[b] > strays::OFTEN }
         };
+        for b in 0..self.of.len() {
+            self.sparks_common[b] = common(b).sparks;
+        }
         for (t, rect) in tiles.iter_mut().zip(rects) {
             t.settle(|px| common(self.block(rect, px as u32)));
             t.sparks.iter_mut().for_each(|s| s.over = s.over.min(views(often[self.block(rect, s.pixel)])));
         }
-        // Nothing is looked for apart where neither is rare.
-        let all = |b: &usize| common(*b).sparks && common(*b).strays;
-        (0..self.of.len()).filter(all).for_each(|b| self.of[b] = f32::INFINITY);
     }
 
     /// That of a pixel of the tile that fills `rect`.
@@ -192,8 +203,9 @@ fn near(v: &[f32], [w, h]: [usize; 2], reach: usize) -> Vec<f32> {
 }
 
 /// Share the `sparks` of the tiles that fill `rects` out in the picture `f`. What
-/// hardly anybody finds again was no such thing: it goes to the `strays`.
-pub(crate) fn share(r: &Prepared, set: &Settings, limits: &Limits, rects: &[[usize; 4]], sparks: &[Vec<Spark>], strays: &mut [Stray], f: &mut Frame) {
+/// hardly anybody finds again was clipped by a narrow edge or gap, so it stays in
+/// its pixel instead of being smeared across unrelated facets.
+pub(crate) fn share(r: &Prepared, set: &Settings, limits: &Limits, rects: &[[usize; 4]], sparks: &[Vec<Spark>], f: &mut Frame) {
     let count = &f.air.light.count;
     let samples = |i: usize, px: usize| {
         let (x, y) = place(&rects[i], px as u32);
@@ -203,6 +215,7 @@ pub(crate) fn share(r: &Prepared, set: &Settings, limits: &Limits, rects: &[[usi
     let lens = Lens::new(&r.scene.camera);
     let sharing = Sharing { r, set, limits, lens: &lens, count };
     let mut lights = [Patch::default(), Patch::default()];
+    let mut kept_air = vec![];
     // A few tiles at a time, so that what they come to need not all be there at
     // once.
     let some = 4 * par::threads();
@@ -216,9 +229,15 @@ pub(crate) fn share(r: &Prepared, set: &Settings, limits: &Limits, rects: &[[usi
             for k in 0..2 {
                 lights[k].join(&both[k]);
             }
-            lone.iter().for_each(|(px, light)| strays[*px].add(*light));
+            kept_air.extend_from_slice(lone);
             kept_shine.iter().for_each(|(px, light)| f.shine.add(*px, *light));
         }
+    }
+    // A spark that came through known ray differentials and failed `ALONE` was
+    // clipped by a facet edge or narrow gap rather than scattered broadly, so
+    // return it to its pixel with `add` so `outlier` can still weigh it.
+    for (px, light) in kept_air {
+        f.air.add(px, light);
     }
     for (patch, dst) in lights.iter().zip([&mut f.air, &mut f.shine]) {
         patch.add_to(dst, set.w);
@@ -344,7 +363,7 @@ impl Sharing<'_> {
     }
 
     fn limit(&self, px: usize) -> f32 {
-        self.limits.of(px % self.set.w, px / self.set.w)
+        self.limits.spark_of(px % self.set.w, px / self.set.w)
     }
 
     /// Lay down a spark that was seen as the first of `views` says, and `again`
@@ -368,8 +387,12 @@ impl Sharing<'_> {
             let bent = marks.bent(V3x8::new(inside, inside, inside), V3x8::one());
             let light = light * (bent * marks.at(self.lens, (px, py), (hx, hy))).lane(0);
             let whole = self.whole((x, y));
-            for (px, share) in self.pixels((x, y)) {
-                sums.add([px % self.set.w, px / self.set.w], light * (part * share / (whole * could)));
+            let targets: Vec<_> = self.pixels((x, y)).filter(|(px, _)| light.strength() > self.limit(*px)).collect();
+            let covered: f32 = targets.iter().map(|(_, s)| *s).sum();
+            if covered > 0.0 {
+                for (px, share) in targets {
+                    sums.add([px % self.set.w, px / self.set.w], light * (part * (share / covered) / (whole * could)));
+                }
             }
         }
     }

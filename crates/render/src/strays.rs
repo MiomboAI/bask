@@ -100,11 +100,11 @@ impl Sums {
     }
 }
 
-/// How far to share what each pixel has found. A faint find soon meets enough
-/// others that bring as much; a bright one among them has to go farther, or it
-/// would leave a spot as wide as theirs.
-fn reaches(strays: &[Stray], f: &Frame) -> Vec<usize> {
+/// How far to share what each pixel has found, and which pixels already find
+/// strays so often that they keep their own without receiving others' spread.
+fn reaches(strays: &[Stray], f: &Frame) -> (Vec<usize>, Vec<bool>) {
     let mut reach = vec![0; strays.len()];
+    let mut common = vec![false; strays.len()];
     let class: Vec<Option<i32>> = strays.iter().map(|s| Some(s.bright()).filter(|b| *b > 0.0).map(|b| (b.log2() * 0.5).floor() as i32)).collect();
     let of = |of: &dyn Fn(i32) -> bool, px: usize, v: fn(&Stray) -> f32| if class[px].is_some_and(of) { v(&strays[px]) } else { 0.0 };
     let mut classes: Vec<i32> = class.iter().flatten().copied().collect();
@@ -118,17 +118,19 @@ fn reaches(strays: &[Stray], f: &Frame) -> Vec<usize> {
             let far = REACHES.into_iter().find(|r| light.near(at, *r).0 >= ENOUGH * s.bright()).unwrap_or(REACHES[REACHES.len() - 1]);
             let (all, pixels) = finds.near(at, far);
             let usual = ((all - s.times()) / (pixels - 1.0).max(1.0)).max(0.0);
-            let stays = usual > OFTEN * f.air.light.count[px] as f32 || s.times() > usual + MORE[0] * usual.sqrt() + MORE[1];
+            let often = usual > OFTEN * f.air.light.count[px] as f32;
+            let stays = often || s.times() > usual + MORE[0] * usual.sqrt() + MORE[1];
+            common[px] = often;
             reach[px] = if stays { 0 } else { far };
         }
     }
-    reach
+    (reach, common)
 }
 
 /// Share the finds of all pixels out in the picture `f`.
 pub fn spread(strays: &[Stray], f: &mut Frame) {
     let (w, h) = (f.w, f.h);
-    let reach = reaches(strays, f);
+    let (reach, common) = reaches(strays, f);
     const ROWS: usize = 32;
     // Every band of rows gathers what its finds come to, those rows beyond it
     // included that they reach.
@@ -139,7 +141,7 @@ pub fn spread(strays: &[Stray], f: &mut Frame) {
         let top = first.saturating_sub(most);
         let mut sums = vec![Stray::default(); ((last + most).min(h) - top) * w];
         for px in found() {
-            share(f, px, reach[px], |q, part| sums[q - top * w].join(&strays[px].scaled(part)));
+            share(f, &common, px, reach[px], |q, part| sums[q - top * w].join(&strays[px].scaled(part)));
         }
         (top, sums)
     });
@@ -152,7 +154,7 @@ pub fn spread(strays: &[Stray], f: &mut Frame) {
 
 /// Tell `to` which part of what the pixel `px` has found goes to which pixels up
 /// to `reach` away: all of it in the end.
-fn share(f: &Frame, px: usize, reach: usize, mut to: impl FnMut(usize, f32)) {
+fn share(f: &Frame, common: &[bool], px: usize, reach: usize, mut to: impl FnMut(usize, f32)) {
     if reach == 0 {
         return to(px, 1.0);
     }
@@ -163,7 +165,7 @@ fn share(f: &Frame, px: usize, reach: usize, mut to: impl FnMut(usize, f32)) {
     let part = |qx: usize, qy: usize| {
         let q = qy * f.w + qx;
         let far = (qx.abs_diff(x).pow(2) + qy.abs_diff(y).pow(2)) as f32;
-        let alike = || f.item[q] == f.item[px] && (g.depth[q] - g.depth[px]).abs() < DEPTH && g.normal[q].norm().dot(normal) > NORMAL;
+        let alike = || !common[q] && f.item[q] == f.item[px] && (g.depth[q] - g.depth[px]).abs() < DEPTH && g.normal[q].norm().dot(normal) > NORMAL;
         if far < edge && (q == px || alike()) { 1.0 - far / edge } else { 0.0 }
     };
     let span = |i: usize, n: usize| i.saturating_sub(reach)..(i + reach + 1).min(n);
@@ -246,5 +248,28 @@ mod tests {
         (0..12).for_each(|_| strays[glint].add(V3::ONE));
         spread(&strays, &mut f);
         assert_eq!(f.air.light.mean[glint], V3::splat(12.0));
+    }
+
+    /// Pixels that already find strays often keep their own without receiving
+    /// spread from sparser neighbours across the boundary.
+    #[test]
+    fn rare_strays_do_not_spill_into_common_pixels() {
+        let mut f = wall();
+        let mut strays = vec![Stray::default(); SIDE * SIDE];
+        // Dense region on the left quarter of the same surface (`item == 0`).
+        for y in 150..250 {
+            for x in 40..100 {
+                for _ in 0..4 {
+                    strays[y * SIDE + x].add(V3::ONE);
+                }
+            }
+        }
+        // One rare stray just outside that dense region on the same surface.
+        let outside = 200 * SIDE + 104;
+        strays[outside].add(V3::splat(4.0));
+        spread(&strays, &mut f);
+        let border = f.air.light.mean[200 * SIDE + 99].x;
+        assert!((border - 4.0).abs() < 1e-4, "common border got {border} instead of 4.0");
+        assert!(f.air.light.mean[outside].x < 1.0, "rare stray was not shared outside: {}", f.air.light.mean[outside].x);
     }
 }

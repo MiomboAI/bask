@@ -140,13 +140,6 @@ impl SomeSums<'_> {
         }
     }
 
-    /// The same for some samples of a pixel.
-    fn top_up_by(&mut self, px: usize, more: &Stray) {
-        self.light[px] += more.light;
-        self.squares[px] += more.squares;
-        self.keep_brightest(px, more.brightest());
-    }
-
     fn keep_brightest(&mut self, px: usize, mut c: V3) {
         for p in [&mut self.first[px], &mut self.second[px]] {
             if c.strength() > p.strength() {
@@ -337,10 +330,11 @@ impl Record<'_> {
             let common = self.shown.common.get(px).copied().unwrap_or_default();
             let spark = p.spark(i, across);
             let stray = if spark.is_some() { None } else { p.stray(i) };
-            let (spark, stray) = (spark.filter(|_| !common.sparks), stray.filter(|_| !common.strays));
-            let left = |part: Part| if spark.is_some() || stray.is_some() { V3::ZERO } else { p.light[part as usize][i] };
-            self.air.add(px, left(Part::Air), p.weight[i]);
-            self.shine.add(px, left(Part::Shine), p.weight[i]);
+            let spark = spark.filter(|_| !common.sparks);
+            let air = if spark.is_some() || stray.is_some() { V3::ZERO } else { p.light[Part::Air as usize][i] };
+            let shine = if spark.is_some() { V3::ZERO } else { p.light[Part::Shine as usize][i] };
+            self.air.add(px, air, p.weight[i]);
+            self.shine.add(px, shine, p.weight[i]);
             self.sparks.extend(spark);
             stray.into_iter().for_each(|light| self.shown.strays[px].add(light));
             if lit {
@@ -377,8 +371,9 @@ impl Record<'_> {
     }
 
     /// From now on, and for what has been found before, `common` tells what is no
-    /// rarity in a pixel: that is light like any other of the samples that found
-    /// it.
+    /// rarity in a pixel: common sparks return to `air`/`shine`, while strays stay
+    /// in their buffer so `strays::spread` settles them smoothly per pixel without
+    /// block edges.
     pub fn settle(&mut self, common: impl Fn(usize) -> Common) {
         self.shown.common.iter_mut().enumerate().for_each(|(px, c)| *c = common(px));
         for s in take(self.sparks) {
@@ -389,9 +384,6 @@ impl Record<'_> {
             } else {
                 self.sparks.push(s);
             }
-        }
-        for px in (0..self.shown.strays.len()).filter(|px| self.shown.common[*px].strays) {
-            self.air.top_up_by(px, &take(&mut self.shown.strays[px]));
         }
     }
 
@@ -418,7 +410,10 @@ impl Record<'_> {
     /// What is not in the sums, by pixels: all of the light, but of its noise what
     /// will be left when the pixels share it.
     fn apart(&self) -> Vec<Stray> {
-        let mut all: Vec<Stray> = self.shown.strays.iter().map(|s| Stray { squares: s.squares / strays::ENOUGH, ..*s }).collect();
+        let mut all: Vec<Stray> = self.shown.strays.iter().enumerate().map(|(px, s)| {
+            let common = self.shown.common.get(px).is_some_and(|c| c.strays);
+            Stray { squares: if common { s.squares } else { s.squares / strays::ENOUGH }, ..*s }
+        }).collect();
         for s in self.sparks.iter() {
             let light = s.brings();
             all[s.pixel as usize].join(&Stray { light, squares: light.len2() / s.over, count: 1.0 });

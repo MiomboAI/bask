@@ -129,10 +129,14 @@ impl Paths {
         (shows && radius > least && blur < FARTHEST).then(|| Spark { pixel: self.pixel[i], index: self.index[i], weight: self.weight[i], light, shift: self.shift[i], over })
     }
 
-    /// What path `i` has seen directly, if it is bright but not a spark. It
-    /// counts as much as the path does. `Part::Shine` is already evaluated
+    /// What path `i` has seen directly, if it is bright, not a spark, and
+    /// arrived by an unknown scattered way (such as a smear or mist) rather
+    /// than a sharp specular chain. `Part::Shine` is already evaluated
     /// deterministically per sample and stays out of `strays`.
     pub(super) fn stray(&self, i: usize) -> Option<V3> {
+        if self.beside[i] != Beside::Unknown {
+            return None;
+        }
         let light = self.light[Part::Air as usize][i];
         let l = light.strength();
         (l.is_finite() && l > self.limit[i] * self.weight[i]).then_some(light)

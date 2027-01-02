@@ -122,9 +122,9 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
             path::render_tile(r, set, glance, rects[i], &mut t, |x, y| (paths(x, y), looks(x, y)));
         });
     }
-    let (mut f, Found { mut strays, sparks, .. }) = all.finish(set.squares());
+    let (mut f, Found { strays, sparks, .. }) = all.finish(set.squares());
     if let Some(l) = &limits {
-        sparks::share(r, set, l, &rects, &sparks, &mut strays, &mut f);
+        sparks::share(r, set, l, &rects, &sparks, &mut f);
         strays::spread(&strays, &mut f);
     }
     f
