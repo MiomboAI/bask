@@ -15,6 +15,9 @@ use em_sound::Track;
 use std::time::Instant;
 
 pub fn render(args: &Args, answer: &Answer) -> Result<End, Wrong> {
+    if args.on("on") || crate::share::is_part(args.get("o").expect("has a default")) {
+        return crate::share::render(args, answer);
+    }
     let source = Source::open(args)?;
     let film = &source.film;
     let ((w, h), fps) = (args.size((film.w, film.h)), film.fps);

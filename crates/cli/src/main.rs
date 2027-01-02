@@ -26,6 +26,7 @@ mod plain;
 mod reader;
 mod report;
 mod save;
+mod share;
 mod sheet;
 mod sound;
 mod take;

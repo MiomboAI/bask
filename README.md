@@ -66,6 +66,8 @@ https://github.com/user-attachments/assets/24e7219c-320c-4275-903f-fa31da7593ab
 - **It runs on your own computer.** One program of 12 MB and ffmpeg. No cloud, no keys. At 640 pixels wide, a second of film takes about a minute on four cores; the pool above in full HD took about three processor hours.
 - **The sound is computed too.** Waves, birds, piano: no recordings.
 
+Several machines reachable by `ssh` can share one render with `em render film.em --on a,b,here -o film.mp4`. Only this machine needs ffmpeg; the others send back lossless packed frames, giving the same film byte for byte, and finished pieces stay in `film.mp4.parts/` so an interrupted render can continue.
+
 Best at water, sunlight, mist, glass and lamps. People and animals: not yet.
 
 ---

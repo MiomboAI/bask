@@ -13,7 +13,7 @@ pub struct Format {
     /// What of ffmpeg makes it. Not every build has all.
     needs: [&'static str; 2],
     /// More than eight bits: no dither, sixteen are handed over.
-    deep: bool,
+    pub deep: bool,
     picture: &'static [&'static str],
     pub sound: &'static [&'static str],
 }
@@ -137,6 +137,11 @@ impl Encoder {
     pub fn frame(&mut self, px: &[V3], n: u32, answer: &Answer) -> Result<(), String> {
         let raw = if self.deep { to_words(px) } else { to_bytes(px, n) };
         self.ffmpeg.give(&raw, answer)
+    }
+
+    /// Add raw bytes already packed as `rgb24` or `rgb48le`.
+    pub fn raw(&mut self, bytes: &[u8], answer: &Answer) -> Result<(), String> {
+        self.ffmpeg.give(bytes, answer)
     }
 
     pub fn finish(mut self, answer: &Answer) -> Result<(), String> {

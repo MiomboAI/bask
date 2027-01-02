@@ -6,7 +6,7 @@ use em_lang::{mend, Error, Film};
 
 pub struct Source {
     file: String,
-    text: String,
+    pub text: String,
     pub film: Film,
 }
 

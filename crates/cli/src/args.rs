@@ -34,6 +34,7 @@ pub const PICTURE: Form = Form { sign: "FILE", like: "a file that ends in .png",
 pub const SOUND: Form = Form { sign: "FILE", like: "a file that ends in .wav", fits: |v| ends(v, "wav") };
 pub const NAME: Form = Form { sign: "NAME", like: "a name, as mug", fits: |_| true };
 pub const NAMES: Form = Form { sign: "A,B,..", like: "names, as mug,honey", fits: |_| true };
+pub const HOSTS: Form = Form { sign: "A,B,..", like: "machine names, as studio,attic,here", fits: crate::share::valid_hosts };
 pub const WHOLE: Form = Form { sign: "N", like: "a whole number, 1 or more", fits: |v| v.parse::<u32>().is_ok_and(|n| n > 0) };
 pub const PATHS: Form = Form { sign: "N", like: ".25, .5, .75 or a whole number", fits: |v| number(v).is_some_and(Settings::can_have) };
 pub const PART: Form = Form { sign: "K[,X,Y]", like: "how much larger, or that and a place, as 5,-.6,.5", fits: |v| list(v).is_some_and(|k| k[0] > 0.0 && k.len() < 4) };

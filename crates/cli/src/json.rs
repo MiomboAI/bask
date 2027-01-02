@@ -22,7 +22,7 @@ Lengths are numbers in cm, times in seconds. What there is none of is left out.
   look      width height; pictures: shot seconds, from a side also size;
             single shot: whole (middle black burnt where noise focus note),
             seen (name place high hidden cut colour note), more, unseen (name why)
-  render    width height fps frames took
+  render    width height fps frames took; --on adds machines (name frames seconds) and quicker (estimated)
   save      size bytes parts, unit of the file, then triangles, or faces round freeform, or outlines round cut; without, notes
   words     subjects: about words; words: word kind of about size made, takes: name kind default,
             or word from text, or word text means, or word near, with text if something else serves

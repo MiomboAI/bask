@@ -32,7 +32,7 @@ What `em` can do:
 
 | Command | What it does |
 |---|---|
-| `em render film.em -o film.mp4` | the film in full HD, with sound; `--size 640 --draft` for a quick try |
+| `em render film.em -o film.mp4` | the film in full HD, with sound; `--size 640 --draft` for a quick try, `--on a,b,here` across machines over ssh |
 | `em look film.em -o sheet.png` | one picture of every shot; `--quick` for a sketch |
 | `em check film.em` | what each shot shows, in words |
 | `em hear film.em -o film.wav` | the sound alone, and what is heard when |

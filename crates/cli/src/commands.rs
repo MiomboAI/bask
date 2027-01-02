@@ -3,7 +3,7 @@
 //! answered from it.
 
 use crate::answer::{Answer, End, Wrong};
-use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, PICTURE, PLANE, SECOND, SECONDS, SIDE, SIZE, SOUND, WHOLE};
+use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, HOSTS, NAME, NAMES, PART, PATHS, PICTURE, PLANE, SECOND, SECONDS, SIDE, SIZE, SOUND, WHOLE};
 use crate::{bench, card, check, example, film, help, light, mcp, save, sheet, sound, words};
 use em_lang::hint;
 
@@ -141,6 +141,7 @@ pub const COMMANDS: &[Command] = &[
             Opt::new("spp", PATHS, "paths of light per pixel, .25 .5 .75 or a whole number; otherwise as many as each shot turns out to need"),
             SHOT,
             Opt::new("frames", FRAMES, "only these frames of each shot, without sound"),
+            Opt::new("on", HOSTS, "machines over ssh, and here"),
             Opt::new("o", FILE, "where to write it").or("out.mp4"),
             Opt::switch("apart", "one stage at a time, to tell the processor time of each"),
             THREADS,

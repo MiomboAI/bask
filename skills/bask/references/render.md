@@ -1,10 +1,11 @@
 # Rendering
 
 1. `em render film.em --size 320 --draft -o first.mp4` moves and sounds: show it and go on. `em hear film.em` writes the sound alone and says what is heard when.
-2. `em render film.em --size 640 -o film.mp4` takes on 4 cores about a minute for each second. Run it in the background and pass on the minutes it says are left.
+2. `em render film.em --size 640 -o film.mp4` takes on 4 cores about a minute a second. Run in background and pass on the minutes left.
 3. Without `--size` it is full HD: 4 to 20 times as long, up to 12 GB.
+4. `--on a,b,here` shares a render over ssh and resumes from `.parts/`.
 
-Then take frames out of it, `ffmpeg -ss 2 -i film.mp4 -frames:v 1 f.png`, and see them in full size: the first, the last and where most moves. The film is done when these leave nothing to change.
+Take frames (`ffmpeg -ss 2 -i film.mp4 -frames:v 1 f.png`) at full size: first, last and where most moves. Done when these leave nothing to change.
 
 | What is wrong | What helps |
 |---|---|
