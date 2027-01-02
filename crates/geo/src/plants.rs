@@ -194,20 +194,21 @@ impl Leaf {
     /// Half width at `s` along the blade.
     fn outline(&self, s: f32) -> f32 {
         let w = self.widest.clamp(0.1, 0.9);
-        // Two arcs that meet at the widest place; a heart-shaped leaf widens
-        // abruptly at its base into rounded shoulders.
-        let k = if s < w {
-            if self.heart > 0.0 {
-                ((s + 0.16 * self.heart * (1.0 - s / w)) / w).min(1.0)
-            } else {
-                s / w
-            }
+        // Two arcs meeting smoothly at `w`; cordate leaves use a C1 shoulder so
+        // there is never a corner or blunt edge when the blade hangs forward.
+        let body = if s < w {
+            let k = s / w;
+            (1.0 - (1.0 - k).powi(2)).max(0.0).sqrt()
+        } else if self.heart > 0.0 {
+            let t = ((1.0 - s) / (1.0 - w)).clamp(0.0, 1.0);
+            let p = 0.75 + 0.45 * self.tip;
+            t.powf(p) * (1.0 + p * (1.0 - t))
         } else {
-            (1.0 - s) / (1.0 - w)
+            let k = (1.0 - s) / (1.0 - w);
+            let round = (1.0 - (1.0 - k).powi(2)).max(0.0).sqrt();
+            let sharp = k * k * (3.0 - 2.0 * k);
+            round + (sharp - round) * self.tip
         };
-        let round = (1.0 - (1.0 - k).powi(2)).max(0.0).sqrt();
-        let sharp = k * k * (3.0 - 2.0 * k);
-        let body = if s < w { round } else { round + (sharp - round) * self.tip };
         let lobe = if self.lobes > 0.0 { 1.0 - self.depth * (0.5 - 0.5 * (TAU * self.lobes * s.powf(0.85) + PI * 0.4).cos()) } else { 1.0 };
         let t = (s * self.teeth).fract();
         let tooth = if self.teeth > 0.0 { 1.0 - 0.09 * t } else { 1.0 };
@@ -219,22 +220,69 @@ impl Leaf {
         let mut r = Rng::new(self.seed);
         let mark_of = r.f();
         let (phase, twist) = (r.range(0.0, TAU), r.gauss() * 0.15);
-        let ribs = if self.heart > 0.0 && self.seg >= 6 { 8u32 } else { 4u32 };
-        let bend = |s: f32| {
-            let a = self.droop.to_radians() * s;
-            v3(0.0, -a.sin() * s * self.length * 0.5, s * self.length * (1.0 - 0.16 * a * a))
+        let cordate = self.heart > 0.0;
+        let ribs = if cordate && self.seg >= 6 { 10u32 } else { 4u32 };
+        // Cordate leaves sit at the tip of an arched 3D petiole and hang smoothly along a curve.
+        let foot = if cordate && self.stalk > 0.0 {
+            v3(0.0, 0.28 * self.stalk, 0.92 * self.stalk)
+        } else {
+            v3(0.0, 0.0, self.stalk)
         };
+        let droop_rad = self.droop.to_radians();
+        let mut spine = Vec::with_capacity(self.seg + 1);
+        if cordate {
+            let mut p = foot;
+            let ds = self.length / self.seg.max(1) as f32;
+            spine.push(p);
+            for k in 1..=self.seg {
+                let sm = (k as f32 - 0.5) / self.seg as f32;
+                let pitch = 0.22 - droop_rad * sm.powf(1.15);
+                p += v3(0.0, pitch.sin() * ds, pitch.cos() * ds);
+                spine.push(p);
+            }
+        } else {
+            let bend = |s: f32| {
+                let a = droop_rad * s;
+                v3(0.0, -a.sin() * s * self.length * 0.5, s * self.length * (1.0 - 0.16 * a * a))
+            };
+            for k in 0..=self.seg {
+                spine.push(bend(k as f32 / self.seg as f32) + foot);
+            }
+        }
+        let widest = self.widest.clamp(0.1, 0.9);
         for k in 0..=self.seg {
             let s = k as f32 / self.seg as f32;
-            let w = self.outline(s).max(self.length * 2e-3);
-            let c = bend(s) + v3(0.0, 0.0, self.stalk);
-            let back_env = if self.heart > 0.0 { 0.22 * self.heart * self.length * (1.0 - s).powf(2.4) } else { 0.0 };
+            let w = self.outline(s).max(self.length * 1.5e-3);
+            let c = spine[k];
+            // Smooth rounded heart lobes sweep back around the petiole sinus without a blunt base edge.
+            let back_env = if cordate {
+                0.15 * self.heart * self.length * (s / widest).min(1.0).powf(0.75) * (1.0 - s).powf(2.6)
+            } else {
+                0.0
+            };
+            let tang = if k == 0 {
+                (spine[1] - spine[0]).norm()
+            } else if k == self.seg {
+                (spine[k] - spine[k - 1]).norm()
+            } else {
+                (spine[k + 1] - spine[k - 1]).norm()
+            };
+            let up_dir = if cordate { v3(0.0, tang.z, -tang.y).norm() } else { V3::Y };
             for i in 0..=ribs {
                 let x = i as f32 / ribs as f32 * 2.0 - 1.0;
-                let up = x.abs() * w * self.fold + self.wave * w * x * x * (s * 14.0 + phase + x).sin();
-                let back = -back_env * (PI * x.abs()).sin();
-                m.p.push(c + v3(x * w * (1.0 - 0.3 * self.fold), up + x * w * twist * s, back));
-                m.n.push(V3::Y);
+                // Broad cordate leaves rise gently from the midrib then arch softly downward
+                // at their margins so hanging shoulders never jut up like stiff folded corners.
+                let fold_y = if cordate {
+                    (0.55 * (PI * x.abs()).sin() - 0.55 * x * x) * w * self.fold
+                } else {
+                    x.abs() * w * self.fold
+                };
+                let wave_y = self.wave * w * x * x * (s * 14.0 + phase + x).sin() * if cordate { (PI * s).sin().max(0.0) } else { 1.0 };
+                let up = fold_y + wave_y;
+                let back = if cordate { -back_env * (0.5 - 0.5 * (PI * x).cos()) } else { 0.0 };
+                let pt = c + v3(x * w * (1.0 - 0.25 * self.fold), 0.0, 0.0) + up_dir * (up + x * w * twist * s) + tang * back;
+                m.p.push(pt);
+                m.n.push(up_dir);
                 m.uv.push(mark(mark_of, x * 0.5 + 0.5, s));
             }
             if k > 0 {
@@ -247,18 +295,51 @@ impl Leaf {
             }
         }
         if self.stalk > 0.0 {
-            let w = 0.012 * self.length + 0.01;
-            let base = m.p.len() as u32;
-            for (x, z) in [(-w, 0.0), (w, 0.0), (-w, self.stalk), (w, self.stalk)] {
-                m.p.push(v3(x, 0.0, z));
-                m.n.push(V3::Y);
-                m.uv.push(mark(mark_of, 0.5, 0.0));
+            if cordate {
+                // Visible arched 3D petiole rising gently from the main stem into the leaf base.
+                let steps = if self.seg >= 6 { 4usize } else { 2usize };
+                let sides = if self.seg >= 6 { 5usize } else { 3usize };
+                let r0 = (0.017 * self.length).max(0.18);
+                let r1 = (0.011 * self.length).max(0.12);
+                let mut prev: Option<u32> = None;
+                for k in 0..=steps {
+                    let u = k as f32 / steps as f32;
+                    let arch = 4.0 * u * (1.0 - u) * 0.08 * self.stalk;
+                    let ctr = foot * u + v3(0.0, arch, 0.0);
+                    let rad = r0 + (r1 - r0) * u;
+                    let dir = (foot + v3(0.0, (1.0 - 2.0 * u) * 0.32 * self.stalk, 0.0)).norm();
+                    let side_v = V3::X;
+                    let up_v = dir.cross(side_v).norm();
+                    let ring = m.p.len() as u32;
+                    for j in 0..sides {
+                        let a = TAU * j as f32 / sides as f32;
+                        let n = side_v * a.cos() + up_v * a.sin();
+                        m.push(ctr + n * rad, n, mark(mark_of, 0.5, 0.0));
+                    }
+                    if let Some(p0) = prev {
+                        let s = sides as u32;
+                        for j in 0..s {
+                            let j1 = (j + 1) % s;
+                            m.tri.push([p0 + j, p0 + j1, ring + j]);
+                            m.tri.push([p0 + j1, ring + j1, ring + j]);
+                        }
+                    }
+                    prev = Some(ring);
+                }
+            } else {
+                let w = 0.012 * self.length + 0.01;
+                let base = m.p.len() as u32;
+                for (x, z) in [(-w, 0.0), (w, 0.0), (-w, self.stalk), (w, self.stalk)] {
+                    m.p.push(v3(x, 0.0, z));
+                    m.n.push(V3::Y);
+                    m.uv.push(mark(mark_of, 0.5, 0.0));
+                }
+                m.tri.push([base, base + 2, base + 1]);
+                m.tri.push([base + 1, base + 2, base + 3]);
             }
-            m.tri.push([base, base + 2, base + 1]);
-            m.tri.push([base + 1, base + 2, base + 3]);
         }
         m.smooth(1.2);
-        let tip = bend(1.0) + v3(0.0, 0.0, self.stalk);
+        let tip = *spine.last().unwrap_or(&foot);
         if tip.len() > 1e-3 {
             m.springs = Arc::new(vec![Spring { on: None, at: V3::ZERO, dir: tip.norm(), len: tip.len(), soft: 0.65, corners: 0..m.p.len() as u32 }]);
         }
@@ -536,7 +617,11 @@ mod tests {
         };
         let cordate = Leaf { length: 24.0, width: 20.0, widest: 0.28, heart: 0.9, stalk: 6.0, ..l };
         let cm = cordate.mesh();
-        assert!(cm.bounds().lo.z < 5.0, "basal lobes sweep behind the stalk end: {:?}", cm.bounds());
+        assert!(cm.bounds().lo.z < 0.5 && cm.bounds().hi.y > 0.5, "arched 3D petiole leaves origin cleanly: {:?}", cm.bounds());
+        // Base row (s = 0) and tip row (s = 1) both converge smoothly without blunt cut edges.
+        let base_span = cm.p.iter().zip(&cm.uv).filter(|(_, u)| u[1] < 1e-4).map(|(p, _)| p.x.abs()).fold(0.0f32, f32::max);
+        let tip_span = cm.p.iter().zip(&cm.uv).filter(|(_, u)| u[1] > 0.999).map(|(p, _)| p.x.abs()).fold(0.0f32, f32::max);
+        assert!(base_span < 0.5 && tip_span < 0.2, "cordate base/tip must converge smoothly, got base={base_span} tip={tip_span}");
         assert_eq!(cm.springs.len(), 1);
         for m in [c.mesh(), l.mesh(), cm] {
             assert!(m.tri.len() > 100);

@@ -458,7 +458,7 @@ def sunflower h=150..190 r=7..9 stage=.42..0.72 cut=0 crowd=1 coarse=1 kinds=12 
   for i leaves
     frac = i/max(1,leaves-1)
     span = (1.14-.46*frac)*long*(.19..0.25)*crowd*lwide
-    leaf span span*(.80..0.94) widest .27 tip .72 teeth 15 heart .85 stalk span*(.35..0.52)/lwide droop 54..80 fold .16 wave .14 seg max(2,12/coarse) seed 0..99999 at 0,low+(long*.88-low)*frac,0 turn i*137.5+(-22..22) sunleaf
+    leaf span span*(.80..0.94) widest .27 tip .80 teeth 15 heart .85 stalk span*(.36..0.52)/lwide droop 56..82 fold .14 wave .12 seg max(2,14/coarse) seed 0..99999 at 0,low+(long*.86-low)*frac,0 turn i*137.5+(-22..22) sunleaf
   rays = floor(34..54)
   few = if(coarse<1.5,rays,max(8,floor(rays/max(1,coarse*.85))))
   pwide = if(coarse<1.5,1,min(1.95,sqrt(rays/few)))

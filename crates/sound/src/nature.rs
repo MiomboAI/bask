@@ -368,3 +368,98 @@ pub fn crickets(n: usize, force: f32, seed: u32) -> Stereo {
     }
     out.level(-34.0 + 4.0 * force)
 }
+
+/// A few bees drifting among flowers: warm wing-beat buzz with harmonics,
+/// gentle stereo wander, and brief quiet pauses when perched.
+pub fn bees(n: usize, force: f32, seed: u32) -> Stereo {
+    let mut out = Stereo::silent(n);
+    let count = (2.0 + 4.0 * force) as u32;
+    for b in 0..count {
+        let mut rng = Rng::new(combine(seed ^ 0xb3e, b));
+        let base_hz = rng.range(185.0, 240.0);
+        let rate_pan = rng.range(0.18, 0.42);
+        let rate_prox = rng.range(0.22, 0.55);
+        let phase0 = rng.range(0.0, TAU);
+        let mut phase = phase0;
+        let mut flt = Svf::new(rng.range(520.0, 780.0), 1.4);
+        let mut lp = OnePole::new(2600.0);
+        let mut voice = Stereo::silent(n);
+        let (mut prox, mut pan, mut hz) = (0.0f32, 0.0f32, base_hz);
+        let (mut left, mut right) = (vec![0.0f32; n], vec![0.0f32; n]);
+        for i in 0..n {
+            if i % 64 == 0 {
+                let t = i as f32 / RATE;
+                let w = wander(combine(seed, b ^ 0x41), t * rate_prox);
+                // Smooth flights separated by brief silent perches on a floret.
+                prox = ((w + 0.35).max(0.0) / 1.35).powf(1.8);
+                pan = (wander(combine(seed, b ^ 0x73), t * rate_pan) * 0.95).clamp(-0.95, 0.95);
+                let pitch = 1.0 + 0.055 * wander(combine(seed, b ^ 0x95), t * 1.1) + 0.03 * prox;
+                hz = base_hz * pitch;
+            }
+            phase = (phase + TAU * hz / RATE) % TAU;
+            let raw = 0.55 * phase.sin() + 0.40 * (2.0 * phase).sin() + 0.28 * (3.0 * phase).sin() + 0.16 * (4.0 * phase).sin() + 0.08 * (5.0 * phase).sin();
+            let s = lp.low(raw * 0.35 + flt.band(raw) * 0.95) * prox;
+            let a = (pan + 1.0) * 0.25 * std::f32::consts::PI;
+            left[i] = s * a.cos();
+            right[i] = s * a.sin();
+        }
+        voice.add(0, &left, 1.0, -1.0);
+        voice.add(0, &right, 1.0, 1.0);
+        out.mix(0, &voice, 0.7 / (count as f32).sqrt());
+    }
+    out.level(-33.0 + 5.0 * force)
+}
+
+/// A skylark high over open fields: continuous sparkling aerial cascade of rapid
+/// liquid trills and rising/falling whistles softened by distance.
+pub fn lark(n: usize, force: f32, seed: u32) -> Stereo {
+    let mut out = Stereo::silent(n);
+    let end = n as f32 / RATE;
+    let mut rng = Rng::new(seed ^ 0x1a4c);
+    let pan = rng.range(-0.65, 0.65);
+    let mut voice = vec![0.0; n];
+    let mut t = rng.range(0.15, 0.9);
+    while t < end {
+        let burst = rng.range(1.6, 3.8);
+        let until = (t + burst).min(end);
+        let mut center = rng.range(3.2, 5.1);
+        while t < until {
+            let motif = rng.u32() % 3;
+            let reps = if motif == 0 { rng.range(3.0, 7.0) as usize } else { rng.range(2.0, 4.0) as usize };
+            let a = (center + rng.range(-0.7, 0.8)).clamp(2.5, 6.0);
+            let b = (a * rng.range(0.76, 1.28)).clamp(2.4, 6.3);
+            let len = rng.range(0.032, 0.085);
+            let gap = rng.range(0.012, 0.038);
+            for _ in 0..reps {
+                if t >= until {
+                    break;
+                }
+                whistle(&mut voice, samples(t), [a * 1000.0, b * 1000.0], rng.range(-0.5, 0.6), len, rng.range(0.45, 0.95));
+                t += len + gap;
+            }
+            center = (center + rng.range(-0.45, 0.45)).clamp(3.0, 5.3);
+        }
+        t += rng.range(0.45, 1.4) * (1.3 - 0.5 * force);
+    }
+    let mut air = OnePole::new(4200.0);
+    voice.iter_mut().for_each(|x| *x = air.low(*x));
+    out.add(0, &voice, 0.45, pan);
+    out.level(-34.0 + 4.0 * force)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bees_and_lark_produce_finite_stereo_audio() {
+        let n = samples(3.0);
+        for s in [bees(n, 0.4, 7), lark(n, 0.3, 11)] {
+            let peak = s.l.iter().chain(&s.r).fold(0.0f32, |m, &x| {
+                assert!(x.is_finite());
+                m.max(x.abs())
+            });
+            assert!(peak > 1e-4 && peak < 1.0, "peak={peak}");
+        }
+    }
+}

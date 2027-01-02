@@ -80,6 +80,8 @@ fn sound(c: &Cue, track: &Track) -> Stereo {
         Stream => nature::stream(n, f, seed).level(-32.0 + 6.0 * f),
         Birds => nature::birds(n, f, seed),
         Crickets => nature::crickets(n, f, seed),
+        Bees => nature::bees(n, f, seed),
+        Lark => nature::lark(n, f, seed),
         Thunder => nature::thunder(samples(9.0), f, seed),
         Room => people::room(n, f, seed),
         Cafe => people::cafe(n, f, seed),

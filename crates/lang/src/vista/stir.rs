@@ -73,12 +73,15 @@ pub fn stir(items: &mut [Item], wind: &Wind, view: &Viewpoint, shutter: [f32; 2]
             (view.loses(wind.moves(&x.shape.mesh)), b.lo.len().max(b.hi.len()), None)
         });
         if view.distance(x.xf[0].o) < *near && view.sees(x.xf[0].o, *size) {
-            let leans = lean_of(&x.xf[0]).len() > UPRIGHT * x.xf[0].y.len();
-            let mut one = |who| {
-                each.push(Bending { shape: x.shape.clone(), xf: x.xf, who });
+            // Heavy sown shapes already sway per spot through `xf`; share one bent
+            // spring copy per unique shape instead of cloning millions of moving triangles.
+            let leans = x.shape.mesh.tri.len() <= 8_000 && lean_of(&x.xf[0]).len() > UPRIGHT * x.xf[0].y.len();
+            let mut one = |who, upright: bool| {
+                let xf = if upright { [Xf::translate(x.xf[0].o); 2] } else { x.xf };
+                each.push(Bending { shape: x.shape.clone(), xf, who });
                 each.len() - 1
             };
-            let k = if leans { one(x.id as u32) } else { *alike.get_or_insert_with(|| one(0)) };
+            let k = if leans { one(x.id as u32, false) } else { *alike.get_or_insert_with(|| one(0, x.shape.mesh.tri.len() > 8_000)) };
             which.push((i, k));
         }
     }

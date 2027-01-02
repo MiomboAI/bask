@@ -47,6 +47,8 @@ pub enum Voice {
     Stream,
     Birds,
     Crickets,
+    Bees,
+    Lark,
     Room,
     Cafe,
     City,
@@ -145,6 +147,8 @@ pub const VOICES: &[(&str, Voice)] = &[
     ("stream", Voice::Stream),
     ("birds", Voice::Birds),
     ("crickets", Voice::Crickets),
+    ("bees", Voice::Bees),
+    ("lark", Voice::Lark),
     ("room", Voice::Room),
     ("cafe", Voice::Cafe),
     ("city", Voice::City),
@@ -178,7 +182,7 @@ impl Voice {
     /// Comes from all around rather than from one spot.
     pub fn surrounds(&self) -> bool {
         use Voice::*;
-        matches!(self, Rain | Sea | Wind | Birds | Crickets | Room | Cafe | City | Thunder | Music(_))
+        matches!(self, Rain | Sea | Wind | Birds | Crickets | Bees | Lark | Room | Cafe | City | Thunder | Music(_))
     }
     /// Leaves no silence between other sounds.
     pub fn fills(&self) -> bool {
@@ -187,7 +191,7 @@ impl Voice {
     /// Only heard in the open air.
     pub fn outdoors(&self) -> bool {
         use Voice::*;
-        matches!(self, Rain | Sea | Wind | Stream | Birds | Crickets | City | Thunder)
+        matches!(self, Rain | Sea | Wind | Stream | Birds | Crickets | Bees | Lark | City | Thunder)
     }
 }
 
