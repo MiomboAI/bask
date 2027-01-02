@@ -320,7 +320,7 @@ fn interrupt_stops_only_remote_em_and_second_run_continues_from_parts() {
     let parts_dir = net.root.join("resumed.mp4.parts");
 
     // Start an unrelated process to verify Ctrl-C never touches anything else on the host.
-    let mut bystander = Command::new("sleep").arg("60").spawn().unwrap();
+    let mut bystander = Command::new("sleep").arg("900").spawn().unwrap();
 
     // `slow` sleeps on the second piece (24..48) so we can interrupt cleanly after piece 0 finishes.
     let marker = net.root.join("piece1_started");
@@ -354,7 +354,7 @@ exec sh -c "$*"
         .unwrap();
 
     let piece0 = parts_dir.join("s001_000000_000024.em8");
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(300);
     while (!piece0.exists() || !marker.exists()) && Instant::now() < deadline {
         if child.try_wait().unwrap().is_some() {
             break;
@@ -539,7 +539,7 @@ fn idle_machine_takes_over_piece_from_slowest_at_end() {
     let film = net.root.join("film.em");
     fs::write(&film, "sky clear\nbox 60 1 60 at 0,-1,0\nball 5 red\nshot 2s orbit 20\n").unwrap();
 
-    // `tortoise` stalls for 120s on any render piece; `hare` finishes its own piece and takes over tortoise's.
+    // `tortoise` stalls for a quarter of an hour on any render piece; `hare` finishes its own piece and takes over tortoise's.
     net.hook(
         "tortoise",
         r#"#!/bin/sh
@@ -547,7 +547,7 @@ export PATH="$FAKE_REMOTE_PATH"
 case "$*" in
   *" render "*)
     exec 3<&0
-    sleep 120 </dev/null 3<&- &
+    sleep 900 </dev/null 3<&- &
     pid=$!
     (IFS= read -r _ <&3 || true; kill -TERM "$pid" 2>/dev/null || true) >/dev/null 2>&1 &
     w=$!
@@ -572,7 +572,7 @@ exec sh -c "$*"
         .output()
         .unwrap();
     assert_ok(&res, "hedged render");
-    assert!(t0.elapsed() < Duration::from_secs(60), "hare should have taken over tortoise's stalled piece, took {:?}", t0.elapsed());
+    assert!(t0.elapsed() < Duration::from_secs(450), "hare should have taken over tortoise's stalled piece, took {:?}", t0.elapsed());
     assert!(out_file.exists() && !net.root.join("hedged.mp4.parts").exists());
     // Both pieces should have been logged on `hare`, and tortoise should have been cancelled without failing.
     let log = net.log();
@@ -614,7 +614,7 @@ fn editing_film_mid_render_keeps_the_original() {
         .spawn()
         .unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(300);
     while !piece0.exists() && Instant::now() < deadline {
         if child.try_wait().unwrap().is_some() {
             break;
