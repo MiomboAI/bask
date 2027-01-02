@@ -1,15 +1,21 @@
 //! Florets and scales packed in a plant's golden spiral: sunflower discs,
 //! daisy hearts, dandelion cushions and pine cones.
 //!
-//! Each floret carries a random number of its own in the whole part of `u`;
-//! `fract(u)` names the part (receptacle floor, closed bud, open corolla cup,
-//! central anther spire, or coarse fallback disc) and `v` runs from base to tip.
+//! `floor(u)` names the part (0 receptacle floor, 1 closed bud, 2 open corolla
+//! cup, 3 central anther spire, 4 coarse fallback disc) and `fract(u)` holds
+//! the radial share from the disc centre (0 to 1), so shading stays invariant
+//! when a flower head tilts or fuses with its stem. `floor(v)` carries each
+//! floret's random identity and `fract(v)` runs from base to tip.
 
-use crate::plants::mark;
 use crate::Mesh;
 use em_base::hash::Rng;
 use em_base::{v3, V3};
 use std::f32::consts::TAU;
+
+/// Pack `(part, radial_u, floret_who, height_along)` into UV coordinates.
+fn pack_uv(part: u32, radial: f32, who: f32, along: f32) -> [f32; 2] {
+    [part as f32 + 0.01 + 0.98 * radial.clamp(0.0, 1.0), (who * 256.0).floor() + 0.01 + 0.98 * along.clamp(0.0, 1.0)]
+}
 
 /// Golden angle in radians: places neighbours on intersecting Fibonacci spirals.
 const GOLDEN: f32 = 2.399_963_2;
@@ -137,14 +143,19 @@ impl Florets {
             let h = lerp(h_bud, h_open, open_t).max(1e-3);
 
             if open_t < 0.25 {
-                // Tight closed bud: plump faceted crown leaning faintly inward at the very heart.
-                let swirl = (1.0 - smooth(0.0, 0.30, u)) * 0.14 * cell;
-                self.closed_bud(&mut m, foot, axis, e1, e2, cell, h, swirl, sides, orient, who);
+                let core_t = 1.0 - smooth(0.05, 0.21, u + 0.025 * rng.gauss());
+                if fine && core_t > 0.35 {
+                    // Innermost primordia crowd into an irregular fuzzy green tangle of overlapping pointed scales.
+                    self.center_tangle(&mut m, &mut rng, foot, axis, e1, e2, cell, h, core_t, orient, u, who);
+                } else {
+                    // Flat-topped, angular, tightly pressed closed buds unequal in size by a quarter.
+                    self.closed_bud(&mut m, &mut rng, foot, axis, e1, e2, cell, h, sides, orient, u, who);
+                }
             } else {
                 // Open standing tubular floret with broad flared star-lobes and central anther column.
-                self.open_corolla(&mut m, &mut rng, foot, axis, e1, e2, cell, h, open_t, sides, orient, who);
+                self.open_corolla(&mut m, &mut rng, foot, axis, e1, e2, cell, h, open_t, sides, orient, u, who);
                 if fine {
-                    self.anther_spire(&mut m, &mut rng, foot, axis, e1, e2, cell, h, open_t, orient, who);
+                    self.anther_spire(&mut m, &mut rng, foot, axis, e1, e2, cell, h, open_t, orient, u, who);
                 }
             }
         }
@@ -159,9 +170,9 @@ impl Florets {
         } else {
             &[0.25, 0.55, 0.82, 1.01]
         };
-        let part = if coarse_only { 0.96 } else { 0.04 };
+        let part = if coarse_only { 4 } else { 0 };
         let y_of = |u: f32| if coarse_only { self.crown_y(u) } else { self.surface_y(u) - 0.10 * self.tall };
-        let center = m.push(v3(0.0, y_of(0.0), 0.0), V3::Y, mark(0.0, part, 0.0));
+        let center = m.push(v3(0.0, y_of(0.0), 0.0), V3::Y, pack_uv(part, 0.0, 0.0, 0.0));
         let mut prev_ring: Option<u32> = None;
         for &u in rings {
             let rho = u * r;
@@ -173,7 +184,7 @@ impl Florets {
                 let a = TAU * i as f32 / seg as f32;
                 let (sn, cs) = a.sin_cos();
                 let n = v3(-slope * cs, 1.0, -slope * sn).norm();
-                m.push(v3(rho * cs, y, rho * sn), n, mark(0.0, part, u.min(1.0)));
+                m.push(v3(rho * cs, y, rho * sn), n, pack_uv(part, u.min(1.0), 0.0, u.min(1.0)));
             }
             if let Some(prev) = prev_ring {
                 for i in 0..seg as u32 {
@@ -191,45 +202,114 @@ impl Florets {
         }
     }
 
-    /// Plump 4- or 5-faceted closed bud with shadowed gap around its base.
+    /// Flat-topped, angular, tightly pressed closed bud unequal in size by a quarter,
+    /// with a bevelled shoulder and a darker scaly cap on top (`along` near 1).
     #[allow(clippy::too_many_arguments)]
     fn closed_bud(
         &self,
         m: &mut Mesh,
+        rng: &mut Rng,
         foot: V3,
         axis: V3,
         e1: V3,
         e2: V3,
         cell: f32,
         h: f32,
-        inward: f32,
         sides: usize,
         orient: f32,
+        rad: f32,
         who: f32,
     ) {
-        let r_base = 0.70 * cell;
-        let r_mid = 0.78 * cell;
-        let y_base = -0.10 * h;
-        let y_mid = 0.54 * h;
+        // Buds vary by a quarter in width and height and lean slightly askew.
+        let scale = rng.range(0.76, 1.24);
+        let h_bud = h * rng.range(0.78, 1.22);
+        let skew = (e1 * rng.gauss() + e2 * rng.gauss()) * (0.14 * cell);
+        let r_base = 0.84 * cell * scale;
+        let r_shoulder = 0.94 * cell * scale;
+        let r_cap = 0.58 * cell * scale;
+        let y_base = -0.10 * h_bud;
+        let y_shoulder = 0.70 * h_bud;
+        let y_cap = 0.94 * h_bud;
+        // Irregular corner radii break circular symmetry so packed buds read angular.
+        let mut jitter = [1.0f32; 5];
+        for j in 0..sides.min(5) {
+            jitter[j] = rng.range(0.84, 1.16);
+        }
         let b0 = m.p.len() as u32;
         for j in 0..sides {
             let a = orient + TAU * j as f32 / sides as f32;
             let dir = e1 * a.cos() + e2 * a.sin();
-            m.push(foot + dir * r_base + axis * y_base, (dir + axis * 0.2).norm(), mark(who, 0.24, 0.0));
+            m.push(foot + dir * (r_base * jitter[j]) + axis * y_base, (dir * 0.95 + axis * 0.30).norm(), pack_uv(1, rad, who, 0.0));
         }
-        let m0 = m.p.len() as u32;
+        let s0 = m.p.len() as u32;
         for j in 0..sides {
             let a = orient + TAU * j as f32 / sides as f32;
             let dir = e1 * a.cos() + e2 * a.sin();
-            m.push(foot + dir * r_mid + axis * y_mid, (dir * 0.75 + axis * 0.66).norm(), mark(who, 0.24, 0.62));
+            m.push(
+                foot + skew * 0.6 + dir * (r_shoulder * jitter[j]) + axis * y_shoulder,
+                (dir * 0.82 + axis * 0.57).norm(),
+                pack_uv(1, rad, who, 0.62),
+            );
         }
-        let apex = m.push(foot - e1 * inward + axis * h, axis, mark(who, 0.24, 1.0));
+        let c0 = m.p.len() as u32;
+        for j in 0..sides {
+            let a = orient + TAU * j as f32 / sides as f32;
+            let dir = e1 * a.cos() + e2 * a.sin();
+            m.push(
+                foot + skew + dir * (r_cap * jitter[j]) + axis * y_cap,
+                (dir * 0.24 + axis * 0.97).norm(),
+                pack_uv(1, rad, who, 0.85),
+            );
+        }
+        // Slightly depressed/flat top centre carrying the darker cap bract tag (`along = 1.0`).
+        let top = m.push(foot + skew * 1.15 + axis * (0.96 * h_bud), axis, pack_uv(1, rad, who, 1.0));
         let s = sides as u32;
         for j in 0..s {
             let k = (j + 1) % s;
-            m.tri.push([b0 + j, b0 + k, m0 + j]);
-            m.tri.push([b0 + k, m0 + k, m0 + j]);
-            m.tri.push([m0 + j, m0 + k, apex]);
+            m.tri.push([b0 + j, b0 + k, s0 + j]);
+            m.tri.push([b0 + k, s0 + k, s0 + j]);
+            m.tri.push([s0 + j, s0 + k, c0 + j]);
+            m.tri.push([s0 + k, c0 + k, c0 + j]);
+            m.tri.push([c0 + j, c0 + k, top]);
+        }
+    }
+
+    /// Crowded, leaning, pointed green bract tufts forming the fuzzy tangle at
+    /// the very heart of a young sunflower disc.
+    #[allow(clippy::too_many_arguments)]
+    fn center_tangle(
+        &self,
+        m: &mut Mesh,
+        rng: &mut Rng,
+        foot: V3,
+        axis: V3,
+        e1: V3,
+        e2: V3,
+        cell: f32,
+        h: f32,
+        core_t: f32,
+        orient: f32,
+        rad: f32,
+        who: f32,
+    ) {
+        // Three irregular overlapping pointed bract scales per central site lean inward and askew.
+        for b in 0..3 {
+            let a = orient + TAU * b as f32 / 3.0 + rng.range(-0.45, 0.45);
+            let dir = e1 * a.cos() + e2 * a.sin();
+            let side = e1 * -a.sin() + e2 * a.cos();
+            let bh = h * rng.range(0.95, 1.55) * (0.95 + 0.25 * core_t);
+            let bw = cell * rng.range(0.62, 1.02);
+            // Lean inward toward the centre and sideways into neighbours for a matted green tangle.
+            let lean = -e1 * (cell * 0.48 * core_t) + dir * (cell * rng.range(-0.35, 0.65)) + side * (cell * rng.range(-0.35, 0.35));
+            let base_at = foot + dir * (0.28 * cell);
+            let n_face = (axis * 0.80 + dir * 0.60).norm();
+            let p0 = m.push(base_at - side * bw - axis * (0.06 * bh), n_face, pack_uv(1, rad, who, 0.16));
+            let p1 = m.push(base_at + side * bw - axis * (0.06 * bh), n_face, pack_uv(1, rad, who, 0.16));
+            let pm = m.push(base_at + lean * 0.5 + axis * (0.58 * bh), (axis * 0.88 + dir * 0.47).norm(), pack_uv(1, rad, who, 0.62));
+            let pt = m.push(base_at + lean + axis * bh, axis, pack_uv(1, rad, who, 0.72));
+            m.tri.push([p0, p1, pm]);
+            m.tri.push([p0, pm, pt]);
+            m.tri.push([p1, pt, pm]);
         }
     }
 
@@ -249,6 +329,7 @@ impl Florets {
         open_t: f32,
         sides: usize,
         orient: f32,
+        rad: f32,
         who: f32,
     ) {
         let r_base = 0.62 * cell;
@@ -259,13 +340,13 @@ impl Florets {
         for j in 0..sides {
             let a = orient + TAU * j as f32 / sides as f32;
             let dir = e1 * a.cos() + e2 * a.sin();
-            m.push(foot + dir * r_base + axis * y_base, dir, mark(who, 0.55, 0.0));
+            m.push(foot + dir * r_base + axis * y_base, dir, pack_uv(2, rad, who, 0.0));
         }
         let t0 = m.p.len() as u32;
         for j in 0..sides {
             let a = orient + TAU * j as f32 / sides as f32;
             let dir = e1 * a.cos() + e2 * a.sin();
-            m.push(foot + dir * r_throat + axis * y_throat, (dir * 0.65 + axis * 0.76).norm(), mark(who, 0.55, 0.62));
+            m.push(foot + dir * r_throat + axis * y_throat, (dir * 0.65 + axis * 0.76).norm(), pack_uv(2, rad, who, 0.62));
         }
         let s = sides as u32;
         for j in 0..s {
@@ -277,7 +358,7 @@ impl Florets {
             let r_tip = (1.08 + 0.68 * self.flare * open_t) * cell * rng.range(0.84, 1.16);
             let y_tip = (0.82 + 0.16 * open_t) * h * rng.range(0.86, 1.14);
             let tip_n = (axis * 0.90 + dir * 0.44).norm();
-            let tip = m.push(foot + dir * r_tip + axis * y_tip, tip_n, mark(who, 0.55, 1.0));
+            let tip = m.push(foot + dir * r_tip + axis * y_tip, tip_n, pack_uv(2, rad, who, 1.0));
             m.tri.push([t0 + j, t0 + k, tip]);
         }
     }
@@ -296,6 +377,7 @@ impl Florets {
         h: f32,
         open_t: f32,
         orient: f32,
+        rad: f32,
         who: f32,
     ) {
         let lean = (e1 * rng.gauss() + e2 * rng.gauss()) * (0.16 * cell);
@@ -307,9 +389,9 @@ impl Florets {
         for j in 0..3 {
             let a = orient + 0.5 + TAU * j as f32 / 3.0;
             let dir = e1 * a.cos() + e2 * a.sin();
-            m.push(foot + dir * r_lo + axis * y_lo, (dir * 0.8 + axis * 0.6).norm(), mark(who, 0.82, 0.12));
+            m.push(foot + dir * r_lo + axis * y_lo, (dir * 0.8 + axis * 0.6).norm(), pack_uv(3, rad, who, 0.12));
         }
-        let tip = m.push(foot + lean + axis * y_hi, axis, mark(who, 0.82, 1.0));
+        let tip = m.push(foot + lean + axis * y_hi, axis, pack_uv(3, rad, who, 1.0));
         for j in 0..3u32 {
             let k = (j + 1) % 3;
             m.tri.push([b0 + j, b0 + k, tip]);
@@ -341,14 +423,11 @@ mod tests {
         let b = m.bounds();
         assert!(b.size().x > 15.0 && b.size().x < 18.0, "{b:?}");
         assert!(b.hi.y > 1.0 && b.hi.y < 3.0, "{b:?}");
-        let has_part = |lo: f32, hi: f32| m.uv.iter().any(|u| {
-            let f = u[0].fract();
-            f >= lo && f <= hi
-        });
-        assert!(has_part(0.0, 0.12), "floor missing");
-        assert!(has_part(0.18, 0.32), "closed buds missing");
-        assert!(has_part(0.48, 0.64), "open corollas missing");
-        assert!(has_part(0.75, 0.90), "anther spires missing");
+        let has_part = |want: u32| m.uv.iter().any(|u| u[0].floor() as u32 == want);
+        assert!(has_part(0), "floor missing");
+        assert!(has_part(1), "closed buds missing");
+        assert!(has_part(2), "open corollas missing");
+        assert!(has_part(3), "anther spires missing");
     }
 
     #[test]
@@ -359,13 +438,16 @@ mod tests {
         assert!(mid.tri.len() * 4 < fine.tri.len(), "mid={} fine={}", mid.tri.len(), fine.tri.len());
         assert!(far.tri.len() < 300, "far={}", far.tri.len());
         assert!((far.bounds().size().x - fine.bounds().size().x).abs() < 1.5);
+        assert!(far.uv.iter().all(|u| u[0].floor() as u32 == 4));
     }
 
     #[test]
     fn every_floret_triangle_keeps_one_identity() {
         let m = Florets { count: 120, radius: 2.0, open: 0.0, ..SUNFLOWER_DISC }.mesh();
         for t in &m.tri {
-            let ids = t.map(|i| m.uv[i as usize][0].floor());
+            let parts = t.map(|i| m.uv[i as usize][0].floor());
+            let ids = t.map(|i| m.uv[i as usize][1].floor());
+            assert!(parts[0] == parts[1] && parts[1] == parts[2], "{parts:?}");
             assert!(ids[0] == ids[1] && ids[1] == ids[2], "{ids:?}");
         }
     }

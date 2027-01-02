@@ -150,18 +150,29 @@ impl Bloom {
         let lean = (lean + some(self.loose, |r| r.f().powi(4))).to_radians();
         let turned = some(self.twist, Rng::gauss).to_radians();
         let swept = some(self.sweep, Rng::gauss).to_radians();
-        let furrow_k = if self.furrow == 0.0 { 0.0 } else { self.furrow * r.range(0.7, 1.35) };
-        let (cleft_x, cleft_depth, roll_side, roll_amt) = if self.torn == 0.0 {
-            (0.0, 0.0, 0.0, 0.0)
+        let (furrow_k, fold_phase, tip_curl) = if self.furrow == 0.0 {
+            (0.0, 0.0, 0.0)
+        } else {
+            (self.furrow * r.range(0.75, 1.35), r.range(0.0, TAU), r.gauss() * 0.42)
+        };
+        let (cleft_x, cleft_depth, roll_side, roll_amt, nick_side, nick_s, nick_depth) = if self.torn == 0.0 {
+            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         } else {
             let pick = r.f();
-            if pick < self.torn * 0.45 {
-                (r.range(-0.35, 0.35), r.range(0.09, 0.22), 0.0, 0.0)
-            } else if pick < self.torn {
-                (0.0, 0.0, if r.f() < 0.5 { -1.0 } else { 1.0 }, r.range(0.28, 0.62))
+            let (cx, cd, rs, ra) = if pick < self.torn * 0.42 {
+                (r.range(-0.35, 0.35), r.range(0.08, 0.22), 0.0, 0.0)
+            } else if pick < self.torn * 0.85 {
+                (0.0, 0.0, if r.f() < 0.5 { -1.0 } else { 1.0 }, r.range(0.30, 0.68))
             } else {
                 (0.0, 0.0, 0.0, 0.0)
-            }
+            };
+            // Subtle edge nick or ragged tip tear on a share of petals.
+            let (ns, npos, nd) = if r.f() < self.torn * 0.55 {
+                (if r.f() < 0.5 { -1.0 } else { 1.0 }, r.range(0.62, 0.90), r.range(0.16, 0.34))
+            } else {
+                (0.0, 0.0, 0.0)
+            };
+            (cx, cd, rs, ra, ns, npos, nd)
         };
         // Folds and furrows want enough strips across the width to hold their grooves.
         let square = if self.crumple > 0.0 { (self.width / self.length).max(1.0) * 1.4 } else { 1.0 };
@@ -179,7 +190,8 @@ impl Bloom {
             // Closer steps where the end rounds off, and a round foot.
             let u = k as f32 / self.seg as f32;
             let s = if seat == 0.0 { 1.0 - (1.0 - u).powf(1.5) } else { lerp(u, u * u * (3.0 - 2.0 * u), 0.6) };
-            let a = lean + seat * (1.0 - s / 0.25).max(0.0).powi(2) + curl * s.powf(1.3) + lip * ((s - 0.55).max(0.0) / 0.45).powi(2);
+            let tip_hook = tip_curl * ((s - 0.62).max(0.0) / 0.38).powi(2);
+            let a = lean + seat * (1.0 - s / 0.25).max(0.0).powi(2) + curl * s.powf(1.3) + lip * ((s - 0.55).max(0.0) / 0.45).powi(2) + tip_hook;
             let (up, away) = (a.cos(), a.sin());
             let along0 = out * away + V3::Y * up;
             let (bsn, bcs) = (swept * s).sin_cos();
@@ -197,7 +209,7 @@ impl Bloom {
             let bend = (round + cup * (PI * s.min(0.5)).sin()).clamp(-2.6, 2.6);
             let limp = self.wave * half * s * s;
             let packed = self.crumple * half * (s * 3.0).min(1.0);
-            let furrow_env = if furrow_k > 0.0 { (PI * s).sin().max(0.0).powf(0.65) } else { 0.0 };
+            let furrow_env = if furrow_k > 0.0 { (PI * s).sin().max(0.0).powf(0.55) } else { 0.0 };
             // At a round foot they lie around the heart like tiles.
             let far = c.dot(out).max(1e-3);
             let laid = if seat == 0.0 { 0.0 } else { (1.0 - up).max(0.0) * (1.0 - s / 0.35).max(0.0) / far };
@@ -215,20 +227,29 @@ impl Bloom {
                     0.0
                 };
                 let short = self.notch * len * s.powi(6) * (1.0 - x.abs()).powi(2) + cleft;
+                // One or two soft broad longitudinal folds plus twin primary ridges.
                 let pleat = if furrow_k > 0.0 {
-                    furrow_k * w * furrow_env * ((TAU * x).cos() * 0.62 + (2.0 * TAU * x).cos() * 0.28 + (3.0 * TAU * x).cos() * 0.10)
+                    let soft_fold = (PI * 1.45 * x + fold_phase).cos() * 0.55 + (TAU * x).cos() * 0.45;
+                    furrow_k * w * furrow_env * (soft_fold * 0.78 + (2.0 * TAU * x).cos() * 0.22)
                 } else {
                     0.0
                 };
                 let margin_fold = if roll_amt > 0.0 {
-                    let edge = ((x * roll_side - 0.15) / 0.85).max(0.0);
-                    roll_amt * w * edge * edge * s.powf(0.9)
+                    let edge = ((x * roll_side - 0.12) / 0.88).max(0.0);
+                    roll_amt * w * edge * edge * s.powf(0.85)
+                } else {
+                    0.0
+                };
+                // Edge tear/nick bites inward on one side near the outer third.
+                let nick = if nick_depth > 0.0 && x * nick_side > 0.45 {
+                    let edge = ((x * nick_side - 0.45) / 0.55).clamp(0.0, 1.0);
+                    nick_depth * edge * edge * (-((s - nick_s) / 0.09).powi(2)).exp()
                 } else {
                     0.0
                 };
                 let turn = across * w * laid;
                 let across = across * if turn.abs() > 1e-3 { turn.sin() / turn } else { 1.0 };
-                let p = c - out * (far * (1.0 - turn.cos())) + side * (across * w * (1.0 - 0.35 * margin_fold / w.max(1e-4)))
+                let p = c - out * (far * (1.0 - turn.cos())) + side * (across * w * (1.0 - nick - 0.35 * margin_fold / w.max(1e-4)))
                     + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + packed * folds.at(x, s) + (skew * x * s + self.fold * x.abs()) * w + pleat + margin_fold)
                     - along * short;
                 m.p.push(p);
