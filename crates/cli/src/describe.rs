@@ -190,6 +190,8 @@ pub struct SeenThing {
 pub struct UnseenThing {
     pub name: String,
     pub why: String,
+    /// The clear thing in front, if that is all that keeps it from being met first.
+    pub through: Option<String>,
 }
 
 /// Complete description of a single rendered picture.
@@ -470,8 +472,9 @@ impl Picture {
                     blurred: is_blurred(sharp_blur),
                 });
             } else {
-                let why = unseen_reason(t, thing, &proj, item, iw, ih, item_step, cast);
-                unseen.push(UnseenThing { name: thing.name.clone(), why });
+                let (why, front) = unseen_reason(t, thing, &proj, item, iw, ih, item_step, cast);
+                let through = front.map(|f| &cast.things[f]).filter(|f| f.clear).map(|f| f.name.clone());
+                unseen.push(UnseenThing { name: thing.name.clone(), why, through });
             }
         }
 
@@ -525,12 +528,19 @@ impl Picture {
         if self.more > 0 {
             out.push(format!("  and {} more", self.more));
         }
-        if !self.unseen.is_empty() {
-            let mut parts: Vec<String> = self.unseen.iter().take(MAX_UNSEEN).map(|u| format!("{} ({})", u.name, u.why)).collect();
-            if self.unseen.len() > MAX_UNSEEN {
-                parts.push(format!("and {} more", self.unseen.len() - MAX_UNSEEN));
+        let (behind, unseen): (Vec<_>, Vec<_>) = self.unseen.iter().partition(|u| u.through.is_some());
+        let listed = |all: &[&UnseenThing], one: &dyn Fn(&UnseenThing) -> String| {
+            let mut parts: Vec<String> = all.iter().take(MAX_UNSEEN).map(|u| one(u)).collect();
+            if all.len() > MAX_UNSEEN {
+                parts.push(format!("and {} more", all.len() - MAX_UNSEEN));
             }
-            out.push(format!("not seen: {}", parts.join(", ")));
+            parts.join(", ")
+        };
+        if !behind.is_empty() {
+            out.push(format!("through clear things: {}", listed(&behind, &|u| format!("{} ({})", u.name, u.why))));
+        }
+        if !unseen.is_empty() {
+            out.push(format!("not seen: {}", listed(&unseen, &|u| format!("{} ({})", u.name, u.why))));
         }
         out
     }
@@ -579,7 +589,7 @@ impl Picture {
             answer.fact("more", self.more);
         }
         for u in self.unseen.iter().take(MAX_UNSEEN) {
-            answer.item("unseen", object([("name", u.name.clone().into()), ("why", u.why.clone().into())]));
+            answer.item(if u.through.is_some() { "through" } else { "unseen" }, object([("name", u.name.clone().into()), ("why", u.why.clone().into())]));
         }
     }
 }
@@ -738,7 +748,7 @@ fn seen_near(thing_idx: u32, sx: usize, sy: usize, w: usize, h: usize, item: &[u
 /// Why a named thing has zero visible pixels: outside of the picture, too small,
 /// or behind another object.
 #[allow(clippy::too_many_arguments)]
-fn unseen_reason(thing_idx: usize, thing: &CastThing, proj: &Proj, item: &[u32], iw: usize, ih: usize, item_step: usize, cast: &Cast) -> String {
+fn unseen_reason(thing_idx: usize, thing: &CastThing, proj: &Proj, item: &[u32], iw: usize, ih: usize, item_step: usize, cast: &Cast) -> (String, Option<usize>) {
     let mut min_x = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;
     let mut min_y = f32::INFINITY;
@@ -778,7 +788,7 @@ fn unseen_reason(thing_idx: usize, thing: &CastThing, proj: &Proj, item: &[u32],
 
     let overlaps_frame = any_front && max_x >= 0.0 && min_x < proj.w as f32 && max_y >= 0.0 && min_y < proj.h as f32;
     if in_frame == 0 && !overlaps_frame {
-        return "outside of the picture".into();
+        return ("outside of the picture".into(), None);
     }
     let proj_w = (max_x - min_x).max(0.0);
     let proj_h = (max_y - min_y).max(0.0);
@@ -788,22 +798,22 @@ fn unseen_reason(thing_idx: usize, thing: &CastThing, proj: &Proj, item: &[u32],
         .filter_map(|(&k, &v)| Some((k?, v)))
         .max_by_key(|&(_, v)| v);
     if proj_w.max(proj_h) < 3.5 && named_blocker.is_none() {
-        return "too small".into();
+        return ("too small".into(), None);
     }
     if let Some((b_idx, _)) = named_blocker {
         // A sub-pixel speck sitting in front of a larger surface (like a table) shares depth with the table.
         if proj_w.max(proj_h) < 2.5 && proj.min_depth(&cast.things[b_idx as usize].bounds) >= proj.min_depth(&thing.bounds) - 0.5 {
-            return "too small".into();
+            return ("too small".into(), None);
         }
-        return format!("behind {}", cast.things[b_idx as usize].name);
+        return (format!("behind {}", cast.things[b_idx as usize].name), Some(b_idx as usize));
     }
     if blockers.get(&None).copied().unwrap_or(0) > 0 {
         if proj_w.max(proj_h) < 3.0 {
-            return "too small".into();
+            return ("too small".into(), None);
         }
-        return if cast.place.is_some() { "behind wall".into() } else { "hidden".into() };
+        return (if cast.place.is_some() { "behind wall".into() } else { "hidden".into() }, None);
     }
-    "too small".into()
+    ("too small".into(), None)
 }
 
 #[cfg(test)]
@@ -874,6 +884,15 @@ shot 1s 50mm f8 still from 0,18,75 to 0,5,0";
         assert!(text.len() <= 480, "too long ({} chars):\n{text}", text.len());
         assert!(pic.unseen.iter().any(|u| u.name == "off_box" && u.why == "outside of the picture"), "{text}");
         assert!(pic.unseen.iter().any(|u| u.name == "hidden_pea" && u.why == "behind b"), "{text}");
+    }
+
+    /// Sunflowers behind a pane fill the picture, and nobody should be sent to look for them.
+    #[test]
+    fn what_stands_behind_clear_glass_is_not_called_unseen() {
+        let src = "studio\npane = box 12,14,1 glass at 0,0,0\nball = ball 2 red at 0,4,-10\nbrick = box 20 grey at 60,0,0\npea = ball 2 blue at 75,4,-40\nshot 1s 35mm f8 still from 0,18,90 to 20,15,0";
+        let pic = sketch_describe(src, 320, 180);
+        let text = pic.lines().join("\n");
+        assert!(text.contains("through clear things: ball (behind pane)") && !text.contains("not seen: ball"), "{text}");
     }
 
     #[test]

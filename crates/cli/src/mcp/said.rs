@@ -21,7 +21,7 @@ impl Said {
     }
 
     /// Only what describes a single picture: what stands out as a whole,
-    /// each seen thing, and what is named but unseen.
+    /// each seen thing, what stands behind something clear, and what is named but unseen.
     pub fn of_picture(answer: &Json) -> Said {
         let mut lines = vec![];
         if let Some(whole) = answer.get("whole") {
@@ -29,7 +29,7 @@ impl Said {
                 lines.push(("whole".into(), note.into()));
             }
         }
-        for list in ["seen", "unseen"] {
+        for list in ["seen", "through", "unseen"] {
             if let Some(Json::List(all)) = answer.get(list) {
                 lines.extend(all.iter().map(|v| (list.into(), flat(v))));
             }

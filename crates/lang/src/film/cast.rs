@@ -3,6 +3,7 @@
 
 use crate::listed::{self, Listed};
 use crate::names::{Named, Names};
+use crate::survey::is_clear;
 use em_base::{Aabb, Xf, V3};
 use em_geo::Shape;
 use em_scene::Item;
@@ -25,6 +26,8 @@ pub struct CastThing {
     pub samples: Vec<(V3, V3)>,
     /// Whether the thing carries a light source of its own.
     pub light: bool,
+    /// Whether all of it is clear: what stands behind it shows through.
+    pub clear: bool,
 }
 
 /// All named things at an instant and which of them owns each `Scene::items` entry.
@@ -142,9 +145,10 @@ fn build_cast(items: &[Item], entries: Vec<(String, Vec<&Named>)>, place: Option
 
     // Drop pure container groups whose pieces all belong to named children, and
     // only sample surfaces for the surviving things.
-    let mut owned = vec![false; kept.len()];
-    for idx in owner.iter().flatten() {
-        owned[*idx as usize] = true;
+    let (mut owned, mut clear) = (vec![false; kept.len()], vec![true; kept.len()]);
+    for (idx, item) in owner.iter().zip(items).filter_map(|(o, item)| Some(((*o)? as usize, item))) {
+        owned[idx] = true;
+        clear[idx] &= item.materials.iter().all(|m| is_clear(m));
     }
     let mut remap = vec![None; kept.len()];
     let mut things = Vec::with_capacity(kept.len());
@@ -154,7 +158,7 @@ fn build_cast(items: &[Item], entries: Vec<(String, Vec<&Named>)>, place: Option
             remap[i] = Some(things.len() as u32);
             let bounds = members.iter().fold(Aabb::EMPTY, |a, m| a.union(&m.solid.bounds));
             let light = members.iter().any(|m| !m.solid.group.shining().is_empty());
-            things.push(CastThing { name, bounds, samples: sample_surface(&members), light });
+            things.push(CastThing { name, bounds, samples: sample_surface(&members), light, clear: clear[i] });
         }
     }
     for slot in &mut owner {

@@ -30,7 +30,12 @@ fn what_an_agent_reads_is_short() {
     let tools: String = include_str!("../src/mcp/tools.json").lines().map(str::trim).collect();
     let tools = tools.replace("\": ", "\":").replace(", \"", ",\"");
     let texts = [
-        ("the skill".to_string(), 1200, include_str!("../../../skills/bask/SKILL.md").to_string()),
+        // Every agent pays for the first; the others are read when their step comes.
+        ("the skill".to_string(), 280, include_str!("../../../skills/bask/SKILL.md").to_string()),
+        ("the skill's recipes".into(), 540, include_str!("../../../skills/bask/references/recipes.md").into()),
+        ("the skill on looks".into(), 270, include_str!("../../../skills/bask/references/filmed.md").into()),
+        ("the skill on rendering".into(), 290, include_str!("../../../skills/bask/references/render.md").into()),
+        ("the skill on installing".into(), 90, include_str!("../../../skills/bask/references/install.md").into()),
         ("llms.txt".into(), 450, include_str!("../../../llms.txt").into()),
         ("em card".into(), 1400, first),
         ("em words".into(), 1100, page(&["words"])),

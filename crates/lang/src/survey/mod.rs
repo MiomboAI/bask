@@ -443,7 +443,7 @@ fn material<'a>(item: &'a Item, hit: &Hit) -> &'a Material {
 }
 
 /// Can one see through it?
-fn is_clear(m: &Material) -> bool {
+pub(crate) fn is_clear(m: &Material) -> bool {
     m.drives(Slot::Clear) && m.interior.is_none_or(|i| (-i.absorb.x.min(i.absorb.y).min(i.absorb.z)).exp() > CLEAR)
 }
 

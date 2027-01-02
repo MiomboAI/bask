@@ -7,12 +7,16 @@ mod program;
 use program::said as em;
 use std::path::Path;
 
-const DOCUMENTS: [(&str, &str); 6] = [
+const DOCUMENTS: [(&str, &str); 10] = [
     ("README.md", include_str!("../../../README.md")),
     ("docs/START.md", include_str!("../../../docs/START.md")),
     ("docs/HOW.md", include_str!("../../../docs/HOW.md")),
     ("docs/LANGUAGE.md", include_str!("../../../docs/LANGUAGE.md")),
     ("skills/bask/SKILL.md", include_str!("../../../skills/bask/SKILL.md")),
+    ("skills/bask/references/recipes.md", include_str!("../../../skills/bask/references/recipes.md")),
+    ("skills/bask/references/filmed.md", include_str!("../../../skills/bask/references/filmed.md")),
+    ("skills/bask/references/render.md", include_str!("../../../skills/bask/references/render.md")),
+    ("skills/bask/references/install.md", include_str!("../../../skills/bask/references/install.md")),
     ("llms.txt", include_str!("../../../llms.txt")),
 ];
 
@@ -36,6 +40,16 @@ fn every_block_of_code_is_a_film() {
             });
         }
     });
+}
+
+/// The skill is a few lines and links to the rest, which nobody would find otherwise.
+#[test]
+fn the_skill_names_all_its_files() {
+    let text = |name: &str| DOCUMENTS.iter().find(|d| d.0 == name).expect("a document").1;
+    for (name, _) in DOCUMENTS.iter().filter(|d| d.0.starts_with("skills/bask/references/")) {
+        let link = format!("]({})", &name["skills/bask/".len()..]);
+        assert!(text("skills/bask/SKILL.md").contains(&link), "no link {link}");
+    }
 }
 
 /// The words of every call of the program in a text, up to where the code or the
