@@ -211,37 +211,78 @@ impl Runnels {
         let tracks = self.tracks();
         let settled = self.settled();
         drops::prepare(std::array::from_fn(|n| settled.iter().any(|(_, r, _)| self.detail(*r).net == n)), self.greasy);
-        for (p, r, key) in settled {
-            let near = tracks.iter().filter(|t| (p.x - t.x).abs() < 2.5);
-            let size = near.map(|t| self.spared(t, p, r, key)).fold(1.0, f32::min);
+        let left: Vec<[Vec<Left>; 2]> = tracks.iter().map(|t| t.runs(self.time).map(|run| self.left(&run, &settled))).collect();
+        for &(p, r, key) in &settled {
+            let near = tracks.iter().zip(&left).filter(|(t, _)| (p.x - t.x).abs() < 2.5);
+            let size = near.map(|(t, left)| self.spared(t, left, p, r, key)).fold(1.0, f32::min);
             self.bead(&mut m, Place { at: p, lean: self.lean(r, key) }, r, size, key);
         }
-        for t in &tracks {
-            self.trail(&mut m, t);
+        for (t, left) in tracks.iter().zip(&left) {
+            self.trail(&mut m, t, left);
             self.body(&mut m, &t.runs(self.time)[0]);
         }
         m
     }
 
-    /// How much there is of a drop at `p` that whatever comes down a track
-    /// takes along and rain replaces.
-    fn spared(&self, t: &Track, p: V3, r: f32, key: u32) -> f32 {
+    /// When `run` takes along a drop of radius `r` at `p`, if that is in its way.
+    fn taken(&self, run: &Run, p: V3, r: f32) -> Option<f32> {
+        let t = run.on;
         let start = v3(t.x(t.top), t.top + RUNS.1, 0.0);
-        let there = (start - p).len() < 2.0 * RUNS.1 + r;
+        // It gathers until the two touch.
+        let apart = (((start - p).len() - r) / (2.0 * RUNS.1)).max(0.0);
+        let there = (apart < 1.0).then(|| run.began + t.period * GATHERS * apart.powf(2.5));
         let near = p.y < t.top && (t.x(p.y) - p.x).abs() < RUNS.1 * 1.1 + r * 0.8;
-        if !(there || near) {
-            return 1.0;
-        }
-        let after = |run: Run| {
-            let gone = if there { run.began } else { run.passes(p.y) };
-            if self.time < gone {
+        let passed = near.then(|| run.passes(p.y));
+        there.into_iter().chain(passed).reduce(f32::min)
+    }
+
+    /// Seconds after which there is a drop again that `run` has taken along.
+    fn back(&self, run: &Run, key: u32) -> f32 {
+        run.on.period * (0.5 + unit(combine(key, run.key)))
+    }
+
+    /// How much there is of a drop at `p` that whatever comes down a track
+    /// takes along and rain replaces, unless what was `left` there is larger.
+    fn spared(&self, t: &Track, left: &[Vec<Left>; 2], p: V3, r: f32, key: u32) -> f32 {
+        let runs = t.runs(self.time);
+        for (run, left) in runs.iter().zip(left) {
+            let Some(gone) = self.taken(run, p, r) else { return 1.0 };
+            if self.time >= gone {
+                let back = self.back(run, key);
+                let free = !left.iter().any(|l| l.r >= r && l.touches(p, r));
+                return if free { smooth(back, back + grows(r), self.time - gone) } else { 0.0 };
+            }
+            if self.time > gone - 0.03 {
                 return smooth(gone, gone - 0.03, self.time);
             }
-            let back = t.period * (0.5 + unit(combine(key, run.key)));
-            // A small one is there as soon as it lands, a large one gathers.
-            smooth(back, back + 0.04 + GATHER * (r - 0.1).max(0.0), self.time - gone)
-        };
-        t.runs(self.time).map(after).into_iter().fold(1.0, f32::min)
+        }
+        1.0
+    }
+
+    /// The small drops that `run` leaves behind, those that stay for themselves:
+    /// what touches flows together, and so do they with what falls on them later.
+    fn left(&self, run: &Run, settled: &[(V3, f32, u32)]) -> Vec<Left> {
+        let t = run.on;
+        let all = (0..LEFT).filter_map(|k| {
+            let key = combine(t.key ^ 0x7a11, k);
+            let u = |i: u32| unit(combine(key, i));
+            let y = t.top * (1.0 - (k as f32 + u(0)) / LEFT as f32);
+            let at = v3(t.x(y) + RUNS.0 * (u(2) - 0.5), y, 0.0);
+            let r = run.r * (0.08 + 0.42 * u(1).powi(3));
+            (unit(combine(key, run.key)) < STAY).then_some(Left { k, at, r, until: f32::INFINITY })
+        });
+        let all: Vec<Left> = all.collect();
+        let alone = |l: &&Left| !all.iter().any(|o| (o.r, o.k) > (l.r, l.k) && o.touches(l.at, l.r));
+        let mut left: Vec<Left> = all.iter().filter(alone).copied().collect();
+        for &(p, r, key) in settled.iter().filter(|(p, ..)| (p.x - t.x).abs() < 2.5) {
+            for l in left.iter_mut().filter(|l| r > l.r && l.touches(p, r)) {
+                // It grows until the two touch.
+                let apart = (((p - l.at).len() - l.r) / r).clamp(0.0, 1.0);
+                let falls = self.taken(run, p, r).map_or(f32::NEG_INFINITY, |gone| gone + self.back(run, key) + grows(r) * apart);
+                l.until = l.until.min(falls);
+            }
+        }
+        left
     }
 
     /// Places and radii of the drops that cling to the pane, large ones first:
@@ -290,24 +331,23 @@ impl Runnels {
         Ground { at: V3::ZERO, along: v3(sin, cos, 0.0) * (half * r), r: wide * r }
     }
 
-    /// The small drops left on a track by the last that ran down.
-    fn trail(&self, m: &mut Mesh, t: &Track) {
-        let [now, before] = t.runs(self.time);
+    /// The small drops left on a track by the last that ran down and the one before.
+    fn trail(&self, m: &mut Mesh, t: &Track, left: &[Vec<Left>; 2]) {
+        let runs = t.runs(self.time);
         for k in 0..LEFT {
             let key = combine(t.key ^ 0x7a11, k);
-            let u = |i: u32| unit(combine(key, i));
-            let y = t.top * (1.0 - (k as f32 + u(0)) / LEFT as f32);
-            let share = 0.08 + 0.42 * u(1).powi(3);
-            // It stays where it is until the next one comes: nothing else
-            // takes a drop off a pane in front of somebody's eyes.
-            let left_by = |run: &Run| match unit(combine(key, run.key)) < STAY {
-                true => run.r * smooth(0.0, 0.05, self.time - run.passes(y - run.r * 4.0)),
-                false => 0.0,
-            };
+            let share = 0.08 + 0.42 * unit(combine(key, 1)).powi(3);
             // The next one takes along what the one before has left.
-            let r = left_by(&now).max(left_by(&before) * smooth(0.0, 0.03, now.passes(y) - self.time));
-            let p = v3(t.x(y) + RUNS.0 * (u(2) - 0.5), y, 0.0);
-            self.bead(m, Place { at: p, lean: 0.0 }, RUNS.1 * share, r / RUNS.1, key);
+            let there = |i: usize| {
+                let l = left[i].iter().find(|l| l.k == k)?;
+                let taken = if i == 0 { f32::INFINITY } else { self.taken(&runs[0], l.at, l.r).unwrap_or(f32::INFINITY) };
+                let age = self.time - runs[i].passes(l.at.y - runs[i].r * 4.0);
+                let r = l.r * smooth(0.0, 0.05, age) * smooth(0.0, 0.03, taken.min(l.until) - self.time);
+                (r > 0.0).then_some((l.at, r))
+            };
+            let y = t.top * (1.0 - (k as f32 + unit(combine(key, 0))) / LEFT as f32);
+            let (at, r) = there(0).or_else(|| there(1)).unwrap_or((v3(t.x(y), y, 0.0), 0.0));
+            self.bead(m, Place { at, lean: 0.0 }, RUNS.1 * share, r / (RUNS.1 * share), key);
         }
     }
 
@@ -394,6 +434,28 @@ impl Runnels {
         }
         (0..LONG as u32).for_each(|i| m.quad(back + i * 2, back + i * 2 + 1, back + i * 2 + 3, back + i * 2 + 2));
     }
+}
+
+/// A small drop left on a track, number `k` of them, and until when it is there
+/// unless another one runs down.
+#[derive(Copy, Clone)]
+struct Left {
+    k: u32,
+    at: V3,
+    r: f32,
+    until: f32,
+}
+
+impl Left {
+    fn touches(&self, p: V3, r: f32) -> bool {
+        (self.at - p).len() < (self.r + r) * 1.1
+    }
+}
+
+/// Seconds in which a drop that clings has gathered again: a small one is there as
+/// soon as it lands.
+fn grows(r: f32) -> f32 {
+    0.04 + GATHER * (r - 0.1).max(0.0)
 }
 
 /// Where a drop is on the pane, and by how many degrees it leans.
