@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 452" width="640" height="452" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
-<title id="t">Bask beside Sculta</title>
-<desc id="d">Bask as a share of Sculta with its renderer Jolteon: A clean picture, processor time 23 %; What an agent reads after a check, tokens 33 %; A spotless picture, processor time 43 %; The first rough picture, processor time 100 %; A clean picture, memory 140 %. Planted mistakes found: Bask 31 of 32, Sculta 23 of 32.</desc>
-<text x="20" y="28" font-size="21" font-weight="600" fill="#f0f6fc">Bask beside Sculta: shorter is better</text>
+<title id="t">Bask beside Sculta (lower is better)</title>
+<desc id="d">Bask as a share of Sculta with its renderer Jolteon: A clean picture, processor time 23 %; What an agent reads after a check, tokens 33 %; A spotless picture, processor time 43 %; The first rough picture, processor time 100 %; A clean picture, memory 140 %. Lower is better. Planted mistakes found, where higher is better: Bask 31 of 32, Sculta 23 of 32.</desc>
+<text x="20" y="28" font-size="21" font-weight="600" fill="#f0f6fc">Bask beside Sculta</text>
+<rect x="456" y="8" width="164" height="28" rx="14" fill="#33211b" stroke="#F0A380" stroke-width="1.5"/><path d="M476 15v14m-5 -5l5 5l5 -5" transform="translate(0 0)" fill="none" stroke="#f0f6fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="490" y="27.5" font-size="15.5" font-weight="700" fill="#f0f6fc">Lower is better</text>
 <text x="20" y="53" font-size="16" fill="#9198a1">Four scenes, one machine, no graphics card. The line is Sculta.</text>
 <text x="20" y="98" font-size="16.5" fill="#f0f6fc">A clean picture, processor time</text>
 <path d="M20 107h65.7a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4h-65.7z" fill="#F0A380"/>
@@ -25,4 +26,5 @@
 <path d="M322.9 335v26" stroke="#9198a1" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="322.9" y="384" font-size="15" fill="#9198a1" text-anchor="middle">Sculta = 100 %</text>
 <text x="20" y="438" font-size="16.5" fill="#f0f6fc">Planted mistakes found: <tspan font-weight="600">Bask 31 of 32</tspan>, Sculta 23 of 32</text>
+<rect x="452" y="419" width="168" height="28" rx="14" fill="#33211b" stroke="#F0A380" stroke-width="1.5"/><path d="M472 426v14m-5 -5l5 5l5 -5" transform="rotate(180 472 433)" fill="none" stroke="#f0f6fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="486" y="438.5" font-size="15.5" font-weight="700" fill="#f0f6fc">Higher is better</text>
 </svg>
