@@ -38,6 +38,10 @@ How it works: https://raw.githubusercontent.com/MiomboAI/bask/main/skills/bask/S
 
 ## Any model can direct
 
+**GPT-6.3-Astra**, [194 words](scenes/freighter.em):
+
+https://github.com/user-attachments/assets/22b8f7b5-76bb-46b4-bfa8-8b45c7e9e561
+
 **Kimi K3.2 Flash**, [7 lines](scenes/kimisea.em):
 
 https://github.com/user-attachments/assets/96e72f0b-228a-4f2b-94da-89c3a2f3c54c
