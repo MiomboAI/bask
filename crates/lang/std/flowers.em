@@ -57,10 +57,10 @@ mat floret color=rgb(.66,.40,.015)
   spec = .2
 
 // Fine hairs on a stem.
-mat stemhair color=rgb(.70,.68,.46)
-  through = .6
-  rough = .6
-  spec = .2
+mat stemhair color=rgb(.78,.80,.66)
+  through = .72
+  rough = .48
+  spec = .25
   thin = 1
 
 def _stem h=20 r=.12 bow=1 cut=0 hairy=0 coarse=1 : greenstem
@@ -330,11 +330,11 @@ mat sunheart far=8 : floret color=rgb(.080,.036,.012)
   rad = clamp(len(p.x,p.z)/far,0,1)
   h = uv.y
   // Receptacle floor and deep crevices between florets.
-  floorc = rgb(.022,.010,.002)
+  floorc = rgb(.034,.016,.004)
   // Tight closed buds: olive-green at the centre, warm ochre-amber outward, darker bract edge near opening ring.
-  budmid = mix(rgb(.34,.28,.009),rgb(.84,.31,.005),smooth(.06,.45,rad))
-  budtip = mix(budmid,rgb(.52,.19,.004),smooth(.44,.56,rad))*(.76+.46*who)
-  budc = mix(floorc,budtip,smooth(.14,.74,h))
+  budmid = mix(rgb(.34,.28,.009),rgb(.80,.30,.005),smooth(.06,.45,rad))
+  budtip = mix(budmid,rgb(.50,.19,.004),smooth(.44,.56,rad))*(.78+.42*who)
+  budc = mix(floorc,budtip,smooth(.10,.70,h))
   // Open corolla cups: deep mahogany tube interior rising into glowing golden-orange star-lobes.
   corollatip = mix(rgb(.86,.26,.003),rgb(.98,.44,.004),who*.65+.35*smooth(.70,.98,rad))
   corollac = mix(rgb(.085,.022,.002),corollatip,smooth(.22,.78,h))
@@ -375,20 +375,77 @@ mat sunpetal : petal color=rgb(.94,.50,.002) foot=rgb(.78,.27,.002) deep=.22 vei
   bump = .045*pleat*env+.022*fine
   thin = 1
 
-// A sunflower, as tall as a man; its head hangs a little.
+// Thick, longitudinally furrowed olive-green sunflower stem with downy sheen.
+mat sunstem : greenstem color=rgb(.055,.092,.020)
+  rib = sin(angle(p)*24+sfbm(p*.25,2)*1.8)
+  grain = sfbm((p.x*10,p.y*.35,p.z*10),3)
+  color = color*(.86+.18*rib+.22*grain)
+  bump = .024*rib+.010*grain
+  rough = .68
+  spec = .18
+  sheen = .16
+
+// Pointed green involucral bracts cupping the head, velvety and lightly dusted with pollen.
+mat sunbract : stalkleaf color=rgb(.105,.155,.030)
+  side = abs(fract(uv.x)-.5)
+  vein = max(smooth(.04,.008,side),.45*smooth(.12,.03,abs(fract(uv.y*6-side*3)-.5)))
+  pebble = sfbm(uv*26,3)
+  dust = smooth(.55,.88,noise((uv.x*75,uv.y*45,id+3)))*smooth(.88,.15,uv.y)
+  base = color*(.86+.28*vein+.22*pebble)
+  color = mix(base,rgb(.82,.42,.008),.45*dust)
+  bump = .012*vein+.014*pebble
+  rough = .66
+  spec = .14
+  sheen = .18
+  through = .22
+
+// Large rough heart-shaped sunflower leaves: dusty olive-sage green with three-nerved
+// radiating veins and a quilted matte surface.
+mat sunleaf : stalkleaf color=rgb(.095,.148,.034)
+  side = abs(fract(uv.x)-.5)
+  mid = smooth(.038,.008,side)
+  // Three-nerved palmate main veins plus branching lateral ribs.
+  lat = smooth(.09,.02,abs(fract(uv.y*7.5-side*4.8)-.5))*smooth(.02,.15,side)
+  palm = smooth(.045,.01,abs(side-uv.y*.58))*smooth(.75,.05,uv.y)
+  vein = max(mid,max(.7*palm,.55*lat))
+  quilt = smooth(.15,.75,cells(uv*22))
+  color = color*(.82+.32*vein+.18*sfbm(uv*7,3)-.12*(1-quilt))
+  bump = .014*vein-.012*(1-quilt)
+  rough = .64
+  spec = .16
+  sheen = .20
+  through = .32
+
+// A sunflower, as tall as a man; its heavy head nods forward on a thick hairy stem
+// wrapped in large rough heart-shaped leaves.
 def sunflower h=150..190 r=7..9 cut=0 crowd=1 coarse=1 kinds=6 : sunpetal
   long = if(cut>0,max(20,cut*(1.7..2.1)),h)
   s = r*crowd
-  low = max(long*.24,cut*1.1)
-  _stem long (.55+long*.0035)*crowd bow long*.03 cut cut coarse coarse
-  for i 5
-    leaf long*(.15..0.2) long*.15 widest .32 tip .85 teeth 9 stalk long*.06 droop 60 fold .1 wave .10 seg max(3,14/coarse) at 0,low+(long-low)*.16*i,0 turn i*137 stalkleaf
-  head = group at 0,long,0 turn if(cut>0,0..360,-20..20) tilt 40..80,0,0
+  low = max(long*.18,cut*1.12)
+  sr = (.72+long*.0028)*crowd
+  a = -1..1
+  b = -1..1
+  c = -1..1
+  bow = long*.025
+  st = max(cut,long*.02)
+  if coarse<2
+    tube 0,-.4,0,sr*1.22 0,st,0,sr*1.15 bow*a,st+(long-st)*.38,bow*b,sr*1.04 bow*.7*c,st+(long-st)*.76,bow*.5*b,sr*.94 0,long*.97,0,sr*.92 0,long,s*.16,sr*1.02 seg 12 sunstem
+    bristles 0,st,0,sr*1.15 bow*a,st+(long-st)*.38,bow*b,sr*1.04 bow*.7*c,st+(long-st)*.76,bow*.5*b,sr*.94 0,long*.97,0,sr*.92 0,long,s*.16,sr*1.02 count long*18 long .44 width .028 seed 0..99999 stemhair
+    // Extra-dense stiff rim-lit hairs on the upper neck right below the flower head.
+    bristles bow*.7*c,st+(long-st)*.76,bow*.5*b,sr*.96 0,long*.97,0,sr*.94 0,long,s*.16,sr*1.02 count 1800 long .46 width .026 seed 0..99999 stemhair
+  else
+    tube 0,0,0,sr*1.2 bow*a,st+(long-st)*.45,bow*b,sr 0,long,0,sr straight seg 3 sunstem
+  leaves = if(cut>0,3,max(4,floor(10/max(1,coarse*.55))))
+  for i leaves
+    frac = i/max(1,leaves-1)
+    span = (1.12-.45*frac)*long*(.17..0.23)*crowd
+    leaf span span*(.78..0.92) widest .27 tip .72 teeth 15 heart .85 stalk span*(.35..0.52) droop 56..82 fold .16 wave .14 seg max(3,12/coarse) seed 0..99999 at 0,low+(long*.92-low)*frac,0 turn i*137.5+(-22..22) sunleaf
+  head = group at 0,long,s*.16 turn if(cut>0,0..360,-18..18) tilt 72..92,0,0
     bloom max(16,floor(51/max(1,coarse*.7))) s*1.04 width s*.335 ring max(8,floor(17/max(1,coarse*.7))) inner .94 widest .48 foot .34 tip .42 core s*.90 open 92 closed 76 curl 22 lip 24 cup 22 fold .05 twist 32 wave .13 furrow .115 sweep 15 torn .28 seg max(2,14/coarse) seed 0..99999 at 0,.17*s,0
     florets 2400 s*.94 dome s*.12 dent s*.085 tall s*.092 open .56 flare .85 lean 28 coarse coarse seed 0..99999 sunheart far s*.94 at 0,.14*s,0
-    ball s*.52 seg max(5,16/coarse) greenstem scale 1,.30,1 at 0,-.20*s,0
+    ball s*.56 seg max(5,16/coarse) sunstem scale 1,.34,1 at 0,-.20*s,0
     if coarse<6
-      bloom 26 s*.55 width s*.36 ring 13 widest .3 tip .9 core s*.8 open 96 closed 90 curl 20 seg max(2,6/coarse) seed 0..99999 stalkleaf at 0,.14*s,0
+      bloom max(12,floor(32/max(1,coarse*.7))) s*.72 width s*.42 ring max(6,floor(16/max(1,coarse*.7))) inner .88 widest .34 foot .48 tip .88 core s*.84 open 104 closed 84 curl 26 lip 18 cup 16 wave .08 seg max(2,7/coarse) seed 0..99999 sunbract at 0,.06*s,0
 
 // A wild flower, whichever grows there.
 def flower h=25..50 cut=0 crowd=1 coarse=1 kinds=12

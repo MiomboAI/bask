@@ -4,10 +4,11 @@
 //! (in 256ths), so that one material can colour thousands of blades or leaves
 //! differently; `fract(u)` runs across the part and `v` along it.
 
-use crate::Mesh;
+use crate::{Mesh, Spring};
 use em_base::hash::Rng;
 use em_base::{v3, V3};
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 
 /// Blades springing from one spot: grass, reeds, needles, spikes.
 pub struct Clump {
@@ -181,6 +182,8 @@ pub struct Leaf {
     pub fold: f32,
     pub droop: f32,
     pub wave: f32,
+    /// Heart-shaped basal lobes sweeping back around the stalk, 0 to 1.
+    pub heart: f32,
     /// Length of the stalk.
     pub stalk: f32,
     pub seg: usize,
@@ -191,8 +194,17 @@ impl Leaf {
     /// Half width at `s` along the blade.
     fn outline(&self, s: f32) -> f32 {
         let w = self.widest.clamp(0.1, 0.9);
-        // Two arcs that meet at the widest place.
-        let k = if s < w { s / w } else { (1.0 - s) / (1.0 - w) };
+        // Two arcs that meet at the widest place; a heart-shaped leaf widens
+        // abruptly at its base into rounded shoulders.
+        let k = if s < w {
+            if self.heart > 0.0 {
+                ((s + 0.16 * self.heart * (1.0 - s / w)) / w).min(1.0)
+            } else {
+                s / w
+            }
+        } else {
+            (1.0 - s) / (1.0 - w)
+        };
         let round = (1.0 - (1.0 - k).powi(2)).max(0.0).sqrt();
         let sharp = k * k * (3.0 - 2.0 * k);
         let body = if s < w { round } else { round + (sharp - round) * self.tip };
@@ -207,7 +219,7 @@ impl Leaf {
         let mut r = Rng::new(self.seed);
         let mark_of = r.f();
         let (phase, twist) = (r.range(0.0, TAU), r.gauss() * 0.15);
-        let ribs = 4u32;
+        let ribs = if self.heart > 0.0 && self.seg >= 6 { 8u32 } else { 4u32 };
         let bend = |s: f32| {
             let a = self.droop.to_radians() * s;
             v3(0.0, -a.sin() * s * self.length * 0.5, s * self.length * (1.0 - 0.16 * a * a))
@@ -216,10 +228,12 @@ impl Leaf {
             let s = k as f32 / self.seg as f32;
             let w = self.outline(s).max(self.length * 2e-3);
             let c = bend(s) + v3(0.0, 0.0, self.stalk);
+            let back_env = if self.heart > 0.0 { 0.22 * self.heart * self.length * (1.0 - s).powf(2.4) } else { 0.0 };
             for i in 0..=ribs {
                 let x = i as f32 / ribs as f32 * 2.0 - 1.0;
                 let up = x.abs() * w * self.fold + self.wave * w * x * x * (s * 14.0 + phase + x).sin();
-                m.p.push(c + v3(x * w * (1.0 - 0.3 * self.fold), up + x * w * twist * s, 0.0));
+                let back = -back_env * (PI * x.abs()).sin();
+                m.p.push(c + v3(x * w * (1.0 - 0.3 * self.fold), up + x * w * twist * s, back));
                 m.n.push(V3::Y);
                 m.uv.push(mark(mark_of, x * 0.5 + 0.5, s));
             }
@@ -244,6 +258,10 @@ impl Leaf {
             m.tri.push([base + 1, base + 2, base + 3]);
         }
         m.smooth(1.2);
+        let tip = bend(1.0) + v3(0.0, 0.0, self.stalk);
+        if tip.len() > 1e-3 {
+            m.springs = Arc::new(vec![Spring { on: None, at: V3::ZERO, dir: tip.norm(), len: tip.len(), soft: 0.65, corners: 0..m.p.len() as u32 }]);
+        }
         m
     }
 }
@@ -511,11 +529,16 @@ mod tests {
             fold: 0.2,
             droop: 30.0,
             wave: 0.1,
+            heart: 0.0,
             stalk: 2.0,
             seg: 14,
             seed: 3,
         };
-        for m in [c.mesh(), l.mesh()] {
+        let cordate = Leaf { length: 24.0, width: 20.0, widest: 0.28, heart: 0.9, stalk: 6.0, ..l };
+        let cm = cordate.mesh();
+        assert!(cm.bounds().lo.z < 5.0, "basal lobes sweep behind the stalk end: {:?}", cm.bounds());
+        assert_eq!(cm.springs.len(), 1);
+        for m in [c.mesh(), l.mesh(), cm] {
             assert!(m.tri.len() > 100);
             for t in 0..m.tri.len() {
                 let f = m.face_normal(t, 0.0);
