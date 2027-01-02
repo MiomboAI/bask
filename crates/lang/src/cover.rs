@@ -1,14 +1,17 @@
 //! Copies set into a surface on all sides: seeds in a berry, sesame on a
 //! bun, drops on a cold glass, studs in leather.
 
-use crate::arrange::{Many, SPIRAL};
-use crate::ast::{Cmd, Expr, Span};
+mod rooted;
+
+use crate::arrange::{Many, SPIRAL, VARIANTS};
+use crate::ast::{Arg, Cmd, Expr, Span};
 use crate::build::{Builder, Names};
-use crate::error::Result;
+use crate::error::{err, Result};
 use crate::group::{Group, Solid};
+use crate::limits;
 use crate::place::Place;
 use crate::value::Val;
-use em_base::{hash, par, v3, Aabb, Xf, V3};
+use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Mesh, Ray, Shape};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
@@ -59,30 +62,85 @@ impl Builder<'_> {
             }
             return Ok(out);
         }
-        let parts = self.copies(many, c, n, varied, at)?;
-        // Room each copy keeps for itself; a negative `gap` crowds them.
         let gap = place.gap.map_or(0.0, |g| 0.5 * g.x);
-        let reach = |g: &Group| 0.25 * (g.bounds().size().x + g.bounds().size().z) + gap;
-        let reach: Vec<f32> = parts.iter().map(reach).collect();
+        let reach_of = |g: &Group| 0.25 * (g.bounds().size().x + g.bounds().size().z) + gap;
+        let reuse = varied && many.item.as_ref().is_some_and(|cmd| cmd.body.is_empty() && !args_use_i(&cmd.args));
+        let (parts, variants, reach): (Vec<Group>, Vec<Option<Group>>, Vec<f32>) = if reuse && n > VARIANTS as usize {
+            let (before, before_timed) = (self.busy, self.env.timed);
+            let mut vars: Vec<Option<(Group, f32)>> = vec![None; VARIANTS as usize];
+            let mut reach = Vec::with_capacity(n);
+            let mut fast = true;
+            for i in 0..n {
+                let v = (hash::combine64(seed, i as u64) % VARIANTS) as usize;
+                if let Some((_, r)) = &vars[v] {
+                    self.things += 1;
+                    if self.things > limits::THINGS {
+                        return err(at, format!("no more fits: one shot holds {} things, the parts of things among them", limits::THINGS));
+                    }
+                    reach.push(*r);
+                } else {
+                    let t_before = std::mem::replace(&mut self.env.timed, false);
+                    let g = self.copy(many, c, i, varied, at)?;
+                    let item_timed = std::mem::replace(&mut self.env.timed, t_before);
+                    self.env.timed |= item_timed;
+                    if i == 0 {
+                        self.foresee(before, n, at, |b, j| drop(b.copy(many, c, j, varied, at)))?;
+                    }
+                    if item_timed || !g.is_solid() || !g.sounds.is_empty() || !g.parts.is_empty() {
+                        fast = false;
+                        break;
+                    }
+                    let r = reach_of(&g);
+                    reach.push(r);
+                    vars[v] = Some((g, r));
+                }
+            }
+            if fast {
+                (vec![], vars.into_iter().map(|v| v.map(|(g, _)| g)).collect(), reach)
+            } else {
+                self.env.timed |= before_timed;
+                let parts = self.copies(many, c, n, varied, at)?;
+                let reach = parts.iter().map(reach_of).collect();
+                (parts, vec![], reach)
+            }
+        } else {
+            let parts = self.copies(many, c, n, varied, at)?;
+            let reach = parts.iter().map(reach_of).collect();
+            (parts, vec![], reach)
+        };
         let keep = |p: V3| field.as_ref().map_or(1.0, |f| f.eval_points(&[p], 0.0)[0]);
         let spots = match vals.get(SPIRAL) {
             Some(_) => spiral(base, n, keep, rnd),
             None if self.env.timed => {
                 let keep = |p: &[V3]| field.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(p, 0.0));
-                rooted(base, &reach, keep, seed)
+                rooted::rooted_in(base, &reach, field.as_ref(), keep, seed)
             }
             None => strewn(base, &reach, keep, rnd),
         };
         let press = vals.get("press").and_then(|v| v.nums()).unwrap_or_default();
         let depth = press.first().copied().unwrap_or(0.0);
-        for (i, (mut g, m)) in parts.into_iter().zip(spots).enumerate() {
-            let Some(m) = m else { continue };
-            if depth > 0.0 {
-                let radius = press.get(1).copied().unwrap_or(2.4 * reach[i]);
-                base.dents.borrow_mut().push(Dent { p: m.o, radius, depth });
+        if variants.is_empty() {
+            for (i, (mut g, m)) in parts.into_iter().zip(spots).enumerate() {
+                let Some(m) = m else { continue };
+                if depth > 0.0 {
+                    let radius = press.get(1).copied().unwrap_or(2.4 * reach[i]);
+                    base.dents.borrow_mut().push(Dent { p: m.o, radius, depth });
+                }
+                g.transform(&(m * Xf::translate(v3(0.0, -depth, 0.0))));
+                out.repeat(&g, i);
             }
-            g.transform(&(m * Xf::translate(v3(0.0, -depth, 0.0))));
-            out.repeat(&g, i);
+        } else {
+            for (i, m) in spots.into_iter().enumerate() {
+                let Some(m) = m else { continue };
+                if depth > 0.0 {
+                    let radius = press.get(1).copied().unwrap_or(2.4 * reach[i]);
+                    base.dents.borrow_mut().push(Dent { p: m.o, radius, depth });
+                }
+                let v = (hash::combine64(seed, i as u64) % VARIANTS) as usize;
+                let mut g = variants[v].as_ref().expect("built above").clone();
+                g.transform(&(m * Xf::translate(v3(0.0, -depth, 0.0))));
+                out.repeat(&g, i);
+            }
         }
         Ok(out)
     }
@@ -167,66 +225,21 @@ pub fn strewn(base: &Solid, reach: &[f32], keep: impl Fn(V3) -> f32, rnd: &mut i
 /// sides alike meet every part of a surface as often as it is large. `keep` answers for many
 /// points at once.
 pub fn rooted(base: &Solid, reach: &[f32], keep: impl Fn(&[V3]) -> Vec<f32> + Sync, seed: u64) -> Vec<Option<Xf>> {
-    // As many lines for each copy at a time, so often, and as many copies for one processor.
-    const LINES: u32 = 48;
-    const ROUNDS: u32 = 50;
-    const SHARE: usize = 256;
-    const GRAZES: f32 = 0.5;
-    let solids: Vec<(Arc<Shape>, Xf)> = base.group.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
-    let area = |(s, xf): &(Arc<Shape>, Xf)| (0..s.mesh.tri.len()).map(|t| twice_area(&s.mesh, xf, t)).sum::<f32>();
-    let areas: Vec<f32> = solids.iter().map(area).collect();
-    if areas.iter().all(|&a| a <= 0.0) {
-        return vec![None; reach.len()];
+    rooted::rooted_in(base, reach, None, keep, seed)
+}
+
+fn args_use_i(args: &[Arg]) -> bool {
+    args.iter().any(|a| expr_uses_i(&a.e))
+}
+
+fn expr_uses_i(e: &Expr) -> bool {
+    match e {
+        Expr::Name(n) => n == "i",
+        Expr::Neg(a) | Expr::Member(a, _) => expr_uses_i(a),
+        Expr::Bin(_, a, b) | Expr::Range(a, b) => expr_uses_i(a) || expr_uses_i(b),
+        Expr::Call(_, args) | Expr::Tuple(args) => args.iter().any(expr_uses_i),
+        Expr::Num(..) | Expr::Color(_) | Expr::Str(_) => false,
     }
-    let own = |i: usize, line: u32, n: u32| {
-        let copy = hash::combine(hash::combine(seed as u32, (seed >> 32) as u32), i as u32);
-        hash::unit(hash::combine(hash::combine(copy, line), n))
-    };
-    // Where a line of copy `i` goes through the solid that it is for.
-    let through = |i: usize, line: u32, out: &mut Vec<(V3, V3)>| {
-        // Drawn by lot, in which a solid that grows takes lines from the others and moves no more.
-        let lot = |k: usize| -own(i, line, 8 + k as u32).max(1e-9).ln() / areas[k];
-        let Some(k) = (0..solids.len()).filter(|&k| areas[k] > 0.0).min_by(|&a, &b| lot(a).total_cmp(&lot(b))) else { return };
-        let (shape, xf) = &solids[k];
-        let Some(mut ray) = line_by(&shape.bounds(), [0, 1, 2, 3].map(|n| own(i, line, n))) else { return };
-        let (end, step) = (ray.tmax, 1e-4 * ray.tmax);
-        while let (Some((u, v, t)), _) = shape.hit(&mut ray, 0.0) {
-            // What a line only grazes slides far along it when the surface gives way a little.
-            if ray.d.dot(shape.mesh.face_normal(t as usize, 1.0).norm()).abs() > GRAZES {
-                out.push(surface_at(&shape.mesh, xf, t as usize, u, v));
-            }
-            (ray.tmin, ray.tmax) = (ray.tmax + step, end);
-        }
-    };
-    let mut spots = vec![None; reach.len()];
-    let mut taken = Taken::new(reach);
-    let mut open: Vec<usize> = (0..reach.len()).collect();
-    for round in 0..ROUNDS {
-        // The places that are wanted for each copy, in the order of its lines.
-        let found = par::map(open.len().div_ceil(SHARE), |k| {
-            let (mut met, mut whose) = (vec![], vec![]);
-            for &i in open.iter().skip(k * SHARE).take(SHARE) {
-                for line in round * LINES..(round + 1) * LINES {
-                    through(i, line, &mut met);
-                    whose.resize(met.len(), (i, line));
-                }
-            }
-            let share = keep(&met.iter().map(|m| m.0).collect::<Vec<_>>());
-            let wanted = |(_, ((i, line), share)): &(_, ((usize, u32), f32))| own(*i, *line, 5) < *share;
-            met.into_iter().zip(whose.into_iter().zip(share)).filter(wanted).map(|(m, ((i, _), _))| (i, m)).collect::<Vec<_>>()
-        });
-        for (i, (p, n)) in found.into_iter().flatten() {
-            if spots[i].is_none() && taken.is_free(p, reach[i]) {
-                taken.take(p, reach[i]);
-                spots[i] = Some(stand(p, n));
-            }
-        }
-        open.retain(|&i| spots[i].is_none());
-        if open.is_empty() {
-            break;
-        }
-    }
-    spots
 }
 
 /// One of the lines that fill space evenly from all sides, told by four numbers from 0 to 1, or

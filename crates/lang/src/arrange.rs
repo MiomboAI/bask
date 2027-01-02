@@ -23,7 +23,7 @@ pub(crate) const SPIRAL: &str = "spiral";
 
 /// Copies in a scattering differ, but only in this many ways, so that shapes
 /// are shared between them.
-const VARIANTS: u64 = 12;
+pub(crate) const VARIANTS: u64 = 12;
 /// In a row one sees two that are alike, so there each is another one, up to
 /// so many.
 const DIFFERENT: u64 = 100;
