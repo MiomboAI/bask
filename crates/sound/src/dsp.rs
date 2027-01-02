@@ -104,13 +104,27 @@ pub fn swell(seed: u32, x: f32) -> f32 {
 
 /// Sample positions of independent events, `rate(seconds)` per second.
 pub fn events(seed: u32, n: usize, rate: impl Fn(f32) -> f32) -> Vec<usize> {
+    /// So long the rate counts as even: shorter than an ear can tell.
+    const STEP: f32 = 0.005;
     let mut rng = Rng::new(seed);
-    let (mut t, end, mut out) = (0.0, n as f32 / RATE, vec![]);
-    while t < end {
-        t += -(1.0 - rng.f()).ln() / rate(t).max(1e-2);
-        if t < end {
-            out.push((t * RATE) as usize);
+    let (end, mut out) = (n as f32 / RATE, vec![]);
+    let mut due = -(1.0 - rng.f()).ln();
+    for k in 0.. {
+        let (from, mut spent) = (k as f32 * STEP, 0.0);
+        if from >= end {
+            break;
         }
+        // A wait goes on through every step, so that a rate which rises is not slept through.
+        let here = rate(from).max(0.0) * STEP;
+        while spent + due < here {
+            spent += due;
+            due = -(1.0 - rng.f()).ln();
+            let t = from + STEP * spent / here;
+            if t < end {
+                out.push((t * RATE) as usize);
+            }
+        }
+        due -= here - spent;
     }
     out
 }
@@ -222,6 +236,18 @@ pub fn burst(out: &mut [f32], seed: u32, hz: f32, q: f32, t60: f32, amp: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rate_that_rises_is_not_slept_through() {
+        for seed in 0..40 {
+            let all = events(seed, samples(2.0), |t| if t < 0.5 { 0.01 } else { 400.0 });
+            let first = *all.iter().find(|i| **i >= samples(0.5)).unwrap();
+            assert!(first < samples(0.53), "{first}");
+            assert!((500..700).contains(&all.len()), "{}", all.len());
+            assert!(all.is_sorted());
+        }
+        assert!(events(1, samples(1.0), |_| 0.0).is_empty());
+    }
 
     #[test]
     fn filters_pass_and_stop() {

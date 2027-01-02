@@ -238,3 +238,33 @@ pub fn clock(n: usize, every: Option<f32>, seed: u32) -> Stereo {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loud(x: &Stereo, from: f32, to: f32) -> f32 {
+        let part = &x.l[samples(from)..samples(to)];
+        10.0 * (part.iter().map(|v| v * v).sum::<f32>() / part.len() as f32).log10()
+    }
+
+    #[test]
+    fn a_pour_is_heard_from_its_beginning() {
+        for seed in 0..20 {
+            let x = pour(samples(4.0), 0.4, seed);
+            let (begun, full) = (loud(&x, 0.2, 0.5), loud(&x, 1.0, 3.0));
+            assert!(begun > full - 9.0, "{seed}: {begun} {full}");
+        }
+    }
+
+    #[test]
+    fn a_splash_rains_down_again() {
+        // Single splashes differ: the droplets of many.
+        let fall = |seed| {
+            let x = splash(0.8, seed);
+            loud(&x, 0.45, 0.8) - loud(&x, 0.05, 0.2)
+        };
+        let mean = (0..40).map(fall).sum::<f32>() / 40.0;
+        assert!(mean > -12.0, "{mean}");
+    }
+}
