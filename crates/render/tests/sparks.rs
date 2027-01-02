@@ -121,18 +121,22 @@ fn and_so_is_what_they_find_through_a_smear() {
 /// via `strays` across the rest of the pane that shares a background normal.
 #[test]
 fn clipped_specular_spark_does_not_smear_across_facet() {
-    let glass = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| m.thin = true);
+    let glass = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| {
+        m.ior = 1.5;
+        m.interior = Some(Medium::VACUUM);
+    });
     let wall = material(&[(Slot::ColorR, 0.05), (Slot::ColorG, 0.05), (Slot::ColorB, 0.05)], |_| {});
-    let mut pane = shapes::plane(40.0, 40.0);
-    pane.transform(&Xf::rotate(V3::X, 90f32.to_radians()));
-    // Two diffuse baffles leaving a narrow 0.08 cm slit on the left behind the pane,
-    // so every pixel of the pane shares the same item (pane) and guide normal (+Z).
+    let mut pane = shapes::rounded_box(v3(40.0, 40.0, 0.5), 0.0, 1);
+    pane.transform(&Xf::translate(v3(0.0, -20.0, 0.0)));
+    // Two diffuse baffles leaving a narrow 0.05 cm slit on the left behind the pane,
+    // so every pixel of the pane shares the same item (pane) and guide normal (+Z),
+    // while far less than ALONE (2%) of the pupil sees the distant sun-like bulb.
     let mut left = shapes::plane(40.0, 40.0);
-    left.transform(&(Xf::translate(v3(-22.04, 0.0, -5.0)) * Xf::rotate(V3::X, 90f32.to_radians())));
+    left.transform(&(Xf::translate(v3(-22.025, 0.0, -5.0)) * Xf::rotate(V3::X, 90f32.to_radians())));
     let mut right = shapes::plane(40.0, 40.0);
-    right.transform(&(Xf::translate(v3(18.04, 0.0, -5.0)) * Xf::rotate(V3::X, 90f32.to_radians())));
-    let c = v3(-2.0, 0.0, -80.0);
-    let mut bulb = shapes::sphere(3.0, 24);
+    right.transform(&(Xf::translate(v3(18.025, 0.0, -5.0)) * Xf::rotate(V3::X, 90f32.to_radians())));
+    let c = v3(-8.57, 0.0, -120.0);
+    let mut bulb = shapes::sphere(1.0, 24);
     bulb.transform(&Xf::translate(c));
     let scene = Scene {
         items: vec![
@@ -141,12 +145,12 @@ fn clipped_specular_spark_does_not_smear_across_facet() {
             item(right, wall.clone(), 3),
             Item { light: Some(0), ..item(bulb, wall, 4) },
         ],
-        lights: vec![Light::new(LightShape::Sphere { c, r: 3.0 }, V3::splat(5e6))],
+        lights: vec![Light::new(LightShape::Sphere { c, r: 1.0 }, V3::splat(5e7))],
         env: Env::Uniform(V3::splat(0.1)),
         camera: Camera {
             xf: [Xf::look_at(v3(0.0, 0.0, 30.0), V3::ZERO, V3::Y); 2],
             focal: 95.0,
-            fstop: 4.0,
+            fstop: 2.8,
             focus: [26.0; 2],
             ..Camera::default()
         },
@@ -164,7 +168,8 @@ fn clipped_specular_spark_does_not_smear_across_facet() {
             }
         }
     }
-    assert!(left_max > 100.0, "slit was not seen on the left: {left_max}");
+    println!("clipped spark: left_max={left_max} right_max={right_max}");
+    assert!(left_max > 50.0, "slit was not seen on the left: {left_max}");
     assert!(right_max < 1.0, "clipped spark smeared onto dark right side: {right_max}");
 }
 

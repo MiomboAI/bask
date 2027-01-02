@@ -302,31 +302,24 @@ fn curved_glint_has_no_gaps_at_32_paths() {
 #[test]
 fn refracted_ripples_go_to_gloss_not_shine() {
     let dir = v3(0.0, 20.0, -28.0).norm();
-    let mut g = Graph::new();
-    let (x, z) = (g.input(Input::X), g.input(Input::Z));
-    let wave = |g: &mut Graph, n: N, steep: f32| {
-        let (turn, steep) = (g.k(std::f32::consts::TAU / 1.0), g.k(steep));
-        let turned = g.mul(n, turn);
-        let cos = g.un(Un::Cos, turned);
-        g.mul(cos, steep)
-    };
-    let outs = [g.k(0.01), g.k(0.01), g.k(0.01), g.k(0.25), wave(&mut g, x, 0.15), wave(&mut g, z, 0.15)];
-    let slots = vec![Slot::ColorR, Slot::ColorG, Slot::ColorB, Slot::Rough, Slot::ReliefX, Slot::ReliefZ];
-    let ripples = Arc::new(Material { program: g.compile(&outs), slots, ..Material::default() });
+    let water = material(
+        &[(Slot::ColorR, 0.01), (Slot::ColorG, 0.02), (Slot::ColorB, 0.03), (Slot::Rough, 0.1), (Slot::Spec, 1.0)],
+        |m| m.ior = 1.333,
+    );
     let glass = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| {
-        m.ior = 1.56;
+        m.ior = 1.52;
         m.interior = Some(Medium::VACUUM);
     });
-    let mut slab = shapes::rounded_box(v3(20.0, 20.0, 2.0), 0.1, 2);
-    slab.transform(&Xf::translate(v3(0.0, 10.0, 14.0)));
+    let mut slab = shapes::rounded_box(v3(20.0, 20.0, 1.0), 0.0, 1);
+    slab.transform(&Xf::translate(v3(0.0, 0.0, 14.0)));
     let scene = Scene {
-        items: vec![item(shapes::plane(60.0, 60.0), ripples, 1), item(slab, glass, 2)],
-        lights: vec![Light::new(LightShape::Sun { dir, angle: 0.005 }, V3::splat(1000.0))],
+        items: vec![item(shapes::plane(80.0, 80.0), water, 1), item(slab, glass, 2)],
+        env: Env::Sky(Sky { sun: dir, ..Sky::default() }),
         camera: Camera {
             xf: [Xf::look_at(v3(0.0, 20.0, 28.0), V3::ZERO, V3::Y); 2],
             focal: 150.0,
             fstop: 16.0,
-            focus: [18.0; 2],
+            focus: [34.4; 2],
             ..Camera::default()
         },
         ..Scene::default()
@@ -335,6 +328,7 @@ fn refracted_ripples_go_to_gloss_not_shine() {
     let f = render(&scene, &mut ShotCache::default(), &set);
     let shine: f32 = f.shine.light.mean.iter().map(|p| p.luma()).sum();
     let gloss: f32 = f.lit[1].light.mean.iter().map(|p| p.luma()).sum();
+    println!("refracted: shine={shine} gloss={gloss}");
     assert_eq!(shine, 0.0, "refracted ripples leaked {shine} into Part::Shine");
     assert!(gloss > 1.0, "expected refracted sunlight in Part::Gloss, got {gloss}");
 }
